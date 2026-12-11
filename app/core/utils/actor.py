@@ -1,7 +1,7 @@
-"""Who is acting right now: the owner, a Claude run or a module.
+"""Who is acting right now: the owner, an agent session or a module.
 
 Every write records its actor (`created_by`, activity log). Web requests act as
-`user`; background work wraps itself in `acting_as("claude:<run-id>")` or
+`user`; background work wraps itself in `acting_as("<provider>:<session-id>")` or
 `acting_as("module:<id>")`.
 """
 
@@ -12,7 +12,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-_ACTOR_PATTERN = re.compile(r"^(user|system|claude:[\w-]{1,64}|module:[\w.-]{1,64})$")
+from app.core.agents import AGENTS
+
+_PROVIDERS = "|".join(re.escape(provider) for provider in AGENTS)
+_ACTOR_PATTERN = re.compile(rf"^(user|system|(?:{_PROVIDERS}):[\w-]{{1,64}}|module:[\w.-]{{1,64}})$")
 _current: ContextVar[str] = ContextVar("cairn_actor", default="user")
 
 

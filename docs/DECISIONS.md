@@ -609,3 +609,7 @@
 - Discover conversations in the CLI's local state database and active writer handles. Join a Cairn terminal to a native conversation using the process and its recorded thread ID. When the evidence is ambiguous, leave it unlinked.
 - Read reported context, cumulative tokens, and Codex account limits from the CLI's saved usage data. Run a Cairn terminal with its own embedded Codex app server so it owns its writer and carries its Cairn configuration.
 - Resume with the exact native UUID, saved folder and model provider. Keep the existing project and task links and use the saved model when the CLI reports it. A conversation held by an outside writer is resumed after it is closed there.
+
+## D-111 · 2026-12-11 · accepted — MCP actor identity for every coding agent
+
+- The actor validator accepts session identities from the provider registry. Tool calls use their existing approval settings, and changes record the provider and session in Cairn's activity log.
