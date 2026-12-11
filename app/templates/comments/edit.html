@@ -19,7 +19,7 @@
   <cn-form-guard></cn-form-guard>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {{ f.markdown("body_md", "Text", values, errors) }}
-  {{ f.checkbox("kind", "Correction for Claude: kept and given to every later run", {"kind": "on" if values.get("kind") == "correction" else ""}, errors) }}
+  {{ f.checkbox("kind", "Correction for the agent: kept and given to every later run", {"kind": "on" if values.get("kind") == "correction" else ""}, errors) }}
   <div class="cn-form-actions">
     <button class="btn btn-primary" type="submit">Save</button>
     <a class="btn btn-link" href="{{ back }}">Cancel</a>

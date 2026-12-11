@@ -32,7 +32,7 @@ class CnClaudeLaunch extends HTMLElement {
   connectedCallback() {
     if (this.#dialog) return;
     this.#dialog = el('dialog', 'cn-dialog cn-claude-launch');
-    this.#dialog.setAttribute('aria-label', 'Open Claude');
+    this.#dialog.setAttribute('aria-label', 'Open AI session');
     this.append(this.#dialog);
     document.addEventListener('click', (event) => {
       const trigger = event.target.closest('[data-claude-launch]');
@@ -53,9 +53,9 @@ class CnClaudeLaunch extends HTMLElement {
   async open(prefill = {}) {
     if (!this.#targets) {
       try {
-        this.#targets = await api('/claude/targets');
+        this.#targets = await api('/agents/targets');
       } catch (error) {
-        const message = el('p', 'cn-claude-launch-error', `Claude cannot be opened: ${error.message}`);
+        const message = el('p', 'cn-claude-launch-error', `The launcher could not open: ${error.message}`);
         const close = el('button', 'btn btn-outline-secondary', 'Close');
         close.type = 'button';
         close.addEventListener('click', () => this.#dialog.close());
@@ -69,6 +69,9 @@ class CnClaudeLaunch extends HTMLElement {
       project: prefill.project || '',
       task: prefill.task || '',
       taskTitle: prefill.taskTitle || '',
+      provider: prefill.provider || this.#targets.default_provider,
+      models: { ollama: this.#targets.ollama_model },
+      worktree: null,
     };
     this.#draw();
     this.#dialog.showModal();
@@ -76,11 +79,11 @@ class CnClaudeLaunch extends HTMLElement {
   }
 
   #draw() {
-    const { presets, projects } = this.#targets;
+    const { presets, projects, providers } = this.#targets;
     const form = el('form', 'cn-claude-launch-form');
     form.method = 'dialog';
     const head = el('header', 'cn-claude-launch-head');
-    head.append(icon('fa-claude'), el('h2', 'cn-dialog-title', 'Open Claude'));
+    head.append(icon('fa-terminal'), el('h2', 'cn-dialog-title', 'Open AI session'));
 
     // What for
     const kinds = el('div', 'cn-claude-presets');
@@ -101,6 +104,30 @@ class CnClaudeLaunch extends HTMLElement {
     }
 
     const fields = el('div', 'cn-claude-launch-fields');
+    const providerField = el('label', 'cn-claude-field');
+    providerField.append(el('span', '', 'Provider'));
+    const provider = el('select', 'form-select');
+    provider.name = 'provider';
+    for (const item of providers) {
+      const option = el('option', '', item.name);
+      option.value = item.id;
+      option.selected = item.id === this.#state.provider;
+      provider.append(option);
+    }
+    providerField.append(provider);
+    const modelField = this.#field('Model', 'model', 'input', { maxLength: 160 });
+    const model = modelField.querySelector('input');
+    const updateModel = () => {
+      const local = provider.value === 'ollama';
+      this.#state.provider = provider.value;
+      model.value = this.#state.models[provider.value] || '';
+      model.placeholder = local ? 'Installed Ollama model' : 'Provider default';
+      model.required = local;
+    };
+    provider.addEventListener('change', updateModel);
+    model.addEventListener('input', () => { this.#state.models[provider.value] = model.value; });
+    updateModel();
+    fields.append(providerField, modelField);
     const error = el('p', 'cn-claude-launch-error');
     error.setAttribute('role', 'alert');
     const preset = presets.find((p) => p.key === this.#state.preset);
@@ -108,8 +135,8 @@ class CnClaudeLaunch extends HTMLElement {
     if (this.#state.preset === 'new') {
       fields.append(
         this.#field('Name', 'name', 'input', { required: true, placeholder: 'my-new-app', maxLength: 120 }),
-        this.#field('Folder (full path: a new one, or one Claude reads)', 'folder', 'input', { required: true, placeholder: 'C:\\Users\\me\\code\\my-new-app' }),
-        this.#field('What it is for', 'description', 'textarea', { rows: 4, placeholder: 'A few lines: Claude starts from them.' }),
+        this.#field('Folder (full path)', 'folder', 'input', { required: true, placeholder: 'C:\\Users\\me\\code\\my-new-app' }),
+        this.#field('What it is for', 'description', 'textarea', { rows: 4 }),
       );
     } else {
       const where = el('label', 'cn-claude-field');
@@ -172,7 +199,8 @@ class CnClaudeLaunch extends HTMLElement {
       const own = el('label', 'form-check');
       const box = el('input', 'form-check-input');
       Object.assign(box, { type: 'checkbox', name: 'worktree', value: '1' });
-      box.checked = Boolean(this.#targets.worktrees && (this.#state.task || this.#state.preset === 'task'));
+      box.checked = this.#state.worktree ?? Boolean(this.#targets.worktrees && (this.#state.task || this.#state.preset === 'task'));
+      box.addEventListener('change', () => { this.#state.worktree = box.checked; });
       own.append(box, document.createTextNode(' '), el('span', 'form-check-label', 'In its own worktree: a folder and a branch apart (git projects)'));
       fields.append(own);
     }
@@ -183,7 +211,7 @@ class CnClaudeLaunch extends HTMLElement {
     cancel.addEventListener('click', () => this.#dialog.close());
     const go = el('button', 'btn btn-primary');
     go.type = 'submit';
-    go.append(icon('fa-play'), el('span', '', this.#state.preset === 'new' ? 'Create and open Claude' : 'Open Claude'));
+    go.append(icon('fa-play'), el('span', '', this.#state.preset === 'new' ? 'Create and launch' : 'Launch session'));
     actions.append(cancel, go);
 
     form.append(head, kinds, fields, error, actions);
@@ -210,19 +238,19 @@ class CnClaudeLaunch extends HTMLElement {
 
   async #submit(form, button, error) {
     const values = Object.fromEntries(new FormData(form));
-    const size = { cols: 120, rows: 32 };
+    const options = { cols: 120, rows: 32, provider: values.provider, model: values.model?.trim() || null };
     button.disabled = true;
     error.textContent = '';
     try {
       let result;
       if (this.#state.preset === 'new') {
-        result = await api('/claude/projects', { method: 'POST', body: { name: values.name, folder: values.folder, description: values.description || '', ...size } });
+        result = await api('/agents/projects', { method: 'POST', body: { name: values.name, folder: values.folder, description: values.description || '', ...options } });
       } else {
         const task = this.#state.task || values.task_id || null;
         const project = task ? null : values.project_id || this.#state.project || null;
-        result = await api('/claude/sessions', {
+        result = await api('/agents/sessions', {
           method: 'POST',
-          body: { project_id: project, task_id: task, folder: task || project ? null : values.folder || null, worktree: task || project ? values.worktree === '1' : null, preset: this.#state.preset, detail: values.detail || '', ...size },
+          body: { project_id: project, task_id: task, folder: task || project ? null : values.folder || null, worktree: task || project ? this.#state.worktree : null, preset: this.#state.preset, detail: values.detail || '', ...options },
         });
       }
       window.location.assign(result.session.url);

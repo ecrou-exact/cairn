@@ -182,6 +182,8 @@ def run_list(spec: ListSpec, query: Select, args: Mapping[str, Any]) -> ListPage
 
     column = spec.sortable[sort]
     ordered = query.order_by(column.asc() if direction == "asc" else column.desc())
+    if spec.tiebreak is not None:
+        ordered = ordered.order_by(spec.tiebreak)
     items = list(db.session.scalars(ordered.limit(per_page).offset((page - 1) * per_page)))
     return ListPage(
         items, total, page, per_page, sort, direction, search, view, active, per_page_choices, spec

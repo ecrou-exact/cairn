@@ -88,7 +88,8 @@ function card(node) {
   if (d.claude) {
     box.classList.add('has-claude', `is-claude-${d.claude.state}`);
     const line = el('div', 'cn-gcard-claude');
-    line.append(icon('fa-solid fa-claude'), el('span', 'cn-gcard-next', d.claude.now || (d.claude.state === 'working' ? 'Claude is working' : 'Claude waits for you')));
+    const state = { working: 'Agent is working', waiting: 'Agent waits for you', running: 'Agent session running' };
+    line.append(icon('fa-solid fa-terminal'), el('span', 'cn-gcard-next', d.claude.now || state[d.claude.state]));
     box.append(line);
   }
   if (d.children) {
@@ -499,7 +500,7 @@ function mount(stage) {
     item('fa-arrow-up-right-from-square', 'Open the task', () => window.location.assign(d.url));
     if (d.drill && !d.isRoot) item('fa-layer-group', `Open its ${d.children} subtasks`, () => window.location.assign(d.drill));
     item('fa-link', 'Link from here…', () => { setLinking(true); pickForLink(node); });
-    item('fa-claude', 'Claude on this task…', () => document.querySelector('cn-claude-launch')?.open({ task: node.id, taskTitle: d.label, preset: 'task' }));
+    item('fa-terminal', 'Open AI on this task…', () => document.querySelector('cn-claude-launch')?.open({ task: node.id, taskTitle: d.label, preset: 'task' }));
     item('fa-circle-info', 'Details', () => showPanel(d, node.id));
     const moves = (d.next || []).map((status) => item('fa-circle', `Move to ${status.label}`, async () => {
       try {
@@ -1011,6 +1012,7 @@ function mount(stage) {
   subscribe('task.changed', later);
   subscribe('project.changed', later);
   subscribe('claude.changed', later);
+  subscribe('agents.changed', later);
   setInterval(() => { // a transcript sends no event
     if (graph && !document.hidden && !linking) lookAtWork().then((changed) => { if (changed) later(); }).catch(() => {});
   }, 4000);

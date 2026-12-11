@@ -1,6 +1,6 @@
 {
-  "label": "Claude sessions at once",
-  "category": "Claude",
-  "description": "How many Claude sessions may be open in Cairn for the main Claude to open one more. Those you open yourself are not limited.",
+  "label": "Assistant session limit",
+  "category": "AI",
+  "description": "The maximum number of sessions Cairn's assistant can have open before it stops opening more. You can still open sessions yourself.",
   "value": 6
 }

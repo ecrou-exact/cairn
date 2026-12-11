@@ -244,6 +244,7 @@ start()
   .then(() => {
     setInterval(refresh, EVERY);
     subscribe('claude.changed', refresh);
+    subscribe('agents.changed', refresh);
     document.addEventListener('visibilitychange', refresh);
   })
   .catch((error) => {

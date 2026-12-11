@@ -9,6 +9,7 @@
 {% from "macros/worklinks.html" import work_panel %}
 {% from "macros/git.html" import project_git %}
 {% from "macros/claude.html" import session_card, start_form, proposals_waiting %}
+{% from "macros/agents.html" import agent_launch, agent_panel, codex_panel %}
 {% block title %}{{ project.name }}{% endblock %}
 {% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/changesets/changesets.css') }}">
 
@@ -73,11 +74,13 @@
     <form method="post" action="{{ url_for('projects.mark', slug=project.slug, mark=mark) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-outline-light" type="submit" aria-pressed="{{ 'true' if project[field] else 'false' }}" title="{{ on_title if project[field] else off_title }}"><i class="{{ on_icon if project[field] else off_icon }}" aria-hidden="true"></i><span class="visually-hidden">{{ on_title if project[field] else off_title }}</span></button></form>
     {% endfor %}
     <details class="cn-menu">
-      <summary class="btn btn-outline-light" title="Claude, bring in, export, edit, delete"><span>Actions</span><i class="fa-solid fa-chevron-down cn-menu-caret" aria-hidden="true"></i></summary>
+      <summary class="btn btn-outline-light" title="Project actions"><span>Actions</span><i class="fa-solid fa-chevron-down cn-menu-caret" aria-hidden="true"></i></summary>
       <div class="cn-menu-panel" role="menu" aria-label="Project actions">
-        {% if project.local_path %}<button class="cn-menu-item" type="button" role="menuitem" data-claude-launch data-project="{{ project.id }}"><i class="fa-solid fa-claude" aria-hidden="true"></i><span>Open Claude here</span></button>
-        <button class="cn-menu-item" type="button" role="menuitem" data-claude-launch data-project="{{ project.id }}" data-preset="fill"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span>Fill it with Claude: docs, skills, logo…</span></button>
-        <button class="cn-menu-item" type="button" role="menuitem" data-claude-launch data-project="{{ project.id }}" data-preset="run"><i class="fa-solid fa-play" aria-hidden="true"></i><span>Run it with Claude</span></button>{% endif %}
+        {% if project.local_path %}
+        {{ agent_launch(project=project, label="Open AI session", menu=True) }}
+        {{ agent_launch(project=project, preset="fill", label="Fill this project with AI", menu=True) }}
+        {{ agent_launch(project=project, preset="run", label="Run this project with AI", menu=True) }}
+        {% endif %}
         <a class="cn-menu-item" role="menuitem" href="{{ url_for('folder.bring', slug=project.slug) }}"><i class="fa-solid fa-file-import" aria-hidden="true"></i><span>Bring in tasks, skills, commands</span></a>
         <a class="cn-menu-item" role="menuitem" href="{{ url_for('worklinks.github', slug=project.slug) }}"><i class="fa-solid fa-code-pull-request" aria-hidden="true"></i><span>A task per pull request or issue</span></a>
         <a class="cn-menu-item" role="menuitem" href="{{ url_for('folder.copies', slug=project.slug) }}"><i class="fa-solid fa-code-branch" aria-hidden="true"></i><span>Copies and pull requests</span></a>
@@ -105,7 +108,7 @@
       ("tasks", "fa-list-check", "Tasks", stats.open),
       ("plan", "fa-diagram-project", "Plan", None),
       ("git", "fa-code-branch", "Git", None),
-      ("claude", "fa-claude", "Claude", None),
+      ("ai", "fa-terminal", "AI", None),
       ("instances", "fa-server", "Instances", instances_running),
       ("about", "fa-circle-info", "About", (resources | length) + (comments | length))] %}
   <a class="cn-tab" href="{{ url_for('projects.detail', slug=project.slug, tab=key) }}" {% if tab == key %}aria-current="page"{% endif %}>
@@ -151,6 +154,13 @@
 {% elif tab == "git" %}
 {{ project_git(git, project, url_for('projects.detail', slug=project.slug, tab='git'), wanted_pull) }}
 
+{% elif tab == "ai" %}
+{{ agent_panel(agents, project=project) }}
+{% if worktrees %}<section class="cn-panel">{% include "projects/worktrees.html" %}</section>{% endif %}
+
+{% elif tab == "codex" %}
+{{ codex_panel(codex, project=project) }}
+
 {% elif tab == "claude" %}
 <section class="cn-panel cn-claude-panel" aria-labelledby="claude-title">
   <header class="cn-home-head"><h2 id="claude-title">Claude in {{ project.name }}</h2>
@@ -162,29 +172,7 @@
   <h3 class="cn-instances-outside">In your terminals <span class="cn-muted">Claude Code started outside Cairn, in a copy of this project</span></h3>
   <ul class="cn-claude-cards">{% for s in claude.outside %}{{ session_card(s, outside=True) }}{% endfor %}</ul>
   {% endif %}
-  {% if worktrees %}
-  <h3 class="cn-instances-outside">Worktrees <span class="cn-muted">a folder and a branch of their own</span></h3>
-  <ul class="cn-instances">
-    {% for w in worktrees %}
-    <li class="cn-instance {{ 'is-running' if w.running }}">
-      <span class="cn-instance-dot" aria-hidden="true"></span>
-      <div class="cn-instance-body">
-        <p class="cn-instance-name"><i class="fa-solid fa-code-branch" aria-hidden="true"></i> {{ w.branch }}{% if w.task %} <a href="{{ url_for('tasks.detail', task_id=w.task.id) }}">{{ w.task.title }}</a>{% endif %}</p>
-        <p class="cn-instance-command"><span class="cn-muted">{{ w.path }}</span></p>
-        <p class="cn-instance-ports">{% if not w.here %}<span class="cn-badge cn-badge-warning">folder gone</span>{% else %}{% if w.changes %}<span class="cn-badge cn-badge-warning">{{ w.changes }} not committed</span>{% endif %}<span class="cn-muted">{{ w.commits }} commit{{ "s" if w.commits != 1 }}{% if w.behind %}, {{ w.behind }} behind {{ w.base }}{% endif %}</span>{% endif %}</p>
-      </div>
-      <div class="cn-instance-actions">
-        {% for s in w.running %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('claude.session', session_id=s.id) }}"><i class="fa-solid fa-claude" aria-hidden="true"></i><span>Open</span></a>{% endfor %}
-        {% if not w.running %}
-        <cn-confirm message="Remove this worktree?" detail="Its folder is removed. The branch {{ w.branch }} and its commits stay; changes not committed are refused." confirm-label="Remove the folder" danger>
-          <form method="post" action="{{ url_for('claude.remove_worktree', worktree_id=w.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
-            <button class="btn btn-sm btn-outline-danger" type="submit"><i class="fa-regular fa-trash-can" aria-hidden="true"></i><span>Remove</span></button></form>
-        </cn-confirm>{% endif %}
-      </div>
-    </li>
-    {% endfor %}
-  </ul>
-  {% endif %}
+  {% include "projects/worktrees.html" %}
 </section>
 
 {% elif tab == "instances" %}

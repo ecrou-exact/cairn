@@ -27,7 +27,7 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% if values.get("parent_id") %}<input type="hidden" name="parent_id" value="{{ values.parent_id }}">{% endif %}
   <ul class="nav nav-tabs" role="tablist">
-    {% for key, label in [("essentials", "Essentials"), ("planning", "Planning"), ("claude", "Claude"), ("advanced", "Checklist & criteria")] %}
+    {% for key, label in [("essentials", "Essentials"), ("planning", "Planning"), ("claude", "AI"), ("advanced", "Checklist & criteria")] %}
     {% set has_error = tab_errors[key] | select("in", errors) | list %}
     <li class="nav-item" role="presentation">
       <button class="nav-link {% if loop.first %}active{% endif %}" id="tab-{{ key }}" data-bs-toggle="tab" data-bs-target="#pane-{{ key }}" type="button" role="tab" aria-controls="pane-{{ key }}" aria-selected="{{ 'true' if loop.first else 'false' }}">
@@ -71,7 +71,7 @@
       </fieldset>
     </div>
     <div class="tab-pane fade" id="pane-claude" role="tabpanel" aria-labelledby="tab-claude">
-      {{ f.markdown("claude_instructions_md", "Instructions for Claude", values, errors, hint="How this task must be done, constraints, what to avoid. Sent with every run on this task.") }}
+      {{ f.markdown("claude_instructions_md", "Agent instructions", values, errors, hint="How this task must be done, constraints, what to avoid. Sent with every run on this task.") }}
     </div>
     <div class="tab-pane fade" id="pane-advanced" role="tabpanel" aria-labelledby="tab-advanced">
       {{ f.textarea("checklist", "Checklist", values, errors, rows=6, mono=True, hint="One step per line; start a line with [x] when it is done.") }}

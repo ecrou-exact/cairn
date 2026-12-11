@@ -42,6 +42,18 @@ Open the URL, create the owner account, then turn on two-factor sign-in under **
 | `python manage.py test` | Run the test suite |
 | `python manage.py check` | Lint, security scan and tests |
 
+## AI sessions
+
+Open **AI** from the sidebar, a project, or a task. Choose Claude Code, Codex, or Ollama in the launcher. Each provider uses Cairn's launch presets, task briefs, worktrees, terminal, session history, and planning tools. Set the default under **Settings → AI**.
+
+- **Claude Code** uses the local signed-in `claude` executable.
+- **Codex** uses the local signed-in `codex` executable.
+- **Ollama** uses the Codex CLI with Ollama as its model provider. Have Ollama running and enter an installed, tool-capable model in the launcher or set it in **Settings → AI**.
+
+Install the executables on the Cairn host for the account running the app. The **AI** dashboard shows token usage for saved Codex and Ollama conversations, including the context window when the CLI reports it. It also shows Codex account limits when available. Choose **Resume** on an ended session or recent local conversation. Close a conversation in its original terminal or editor before resuming it in Cairn.
+
+Cairn detects Codex and Ollama conversations in the local Codex history of the account running the app. Ollama conversations started through Codex carry the usage and resume information. Standalone `ollama run` terminals appear while running and show their model.
+
 ## Cairn from your own Claude Code
 
 `python manage.py claude-connect on` gives every Claude Code of the machine Cairn's tools and a `/cairn` command (`show` lists what it adds first, `off` takes it all out). In any folder:

@@ -24,6 +24,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
+from app.core.agents import AGENTS
 from app.core.db_class.claude import ClaudeSession
 from app.core.db_class.planning import Project, Task
 from app.core.extensions import db
@@ -335,12 +336,12 @@ def build(
 
     @server.tool()
     def claude_sessions() -> list[dict[str, Any]]:
-        """The Claude sessions open in Cairn now: which project, which task, where."""
+        """The AI sessions open in Cairn now: provider, project, task and folder."""
 
         def work():
             rows = db.session.scalars(
                 select(ClaudeSession)
-                .where(ClaudeSession.kind == "claude", ClaudeSession.status == "running")
+                .where(ClaudeSession.kind.in_(AGENTS), ClaudeSession.status == "running")
                 .order_by(ClaudeSession.created_at)
             )
             found = []
@@ -350,6 +351,7 @@ def build(
                 found.append(
                     {
                         "title": row.title,
+                        "provider": AGENTS[row.kind],
                         "project": project.name if project else None,
                         "task": task.title if task else None,
                         "folder": row.cwd,

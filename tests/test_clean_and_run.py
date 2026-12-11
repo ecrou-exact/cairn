@@ -44,7 +44,7 @@ def test_the_pages(app, signed_in, tmp_path, monkeypatch):
     monkeypatch.setattr(
         terminal_core, "start", lambda data: started.append(data) or type("S", (), {"id": "x"})()
     )
-    assert "Run with Claude" in signed_in.get(f"/tasks/{task_id}?tab=git").data.decode()
+    assert "Run with AI" in signed_in.get(f"/tasks/{task_id}?tab=git").data.decode()
     signed_in.post(f"/tasks/{task_id}/run", data={"branch": "tree"})
     assert started[0].preset == "run" and "`tree`" in started[0].detail and started[0].worktree is False
     refused = signed_in.post(f"/tasks/{task_id}/run", data={"folder": "/"}, follow_redirects=True)

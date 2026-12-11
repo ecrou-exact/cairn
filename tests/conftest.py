@@ -7,13 +7,16 @@ Tests that call core code directly use the `ctx` fixture or `with app.app_contex
 
 from __future__ import annotations
 
+from itertools import count
+
 import pyotp
 import pytest
 
 from app import create_app
+from app.config import TestingConfig
 from app.core.extensions import db
 from app.features.account import account_core
-from app.features.claude import terminal_core
+from app.features.claude import codex_history, terminal_core
 
 USERNAME = "owner"
 PASSWORD = "correct horse battery staple"
@@ -21,6 +24,15 @@ PASSWORD = "correct horse battery staple"
 
 @pytest.fixture()
 def app(tmp_path, monkeypatch):
+    # Lifecycle tests exercise both Flask requests and the terminal reader's database session.
+    databases = count()
+    monkeypatch.setattr(
+        TestingConfig,
+        "database_uri",
+        classmethod(lambda cls: f"sqlite:///{tmp_path}/test-{next(databases)}.db"),
+    )
+    monkeypatch.setattr(codex_history, "home", lambda: tmp_path / "codex")
+    monkeypatch.delenv("CODEX_SQLITE_HOME", raising=False)
     for name in ("CAIRN_KIMAI_URL", "CAIRN_KIMAI_TOKEN"):
         monkeypatch.setenv(name, "")  # set, so that .env cannot: tests never reach a real time tracking
     app = create_app("testing")

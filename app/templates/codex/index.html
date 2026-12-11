@@ -1,0 +1,12 @@
+{% extends "layout/shell.html" %}
+{% from "macros/agents.html" import codex_list %}
+{% block title %}Codex{% endblock %}
+{% block styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/components/list.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/claude/claude.css') }}">
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='js/core/live-panels.js') }}"></script>{% endblock %}
+{% block content %}
+<header class="cn-page-header"><h1>Codex sessions</h1></header>
+{{ codex_list(page, 'codex:sessions') }}
+{% endblock %}

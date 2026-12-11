@@ -7,9 +7,11 @@ from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, model_validator
 
+from app.core.agents import AgentProvider
 from app.core.schema.common import Strict
 
 PRESETS = ("free", "task", "pr", "fix", "review", "fill", "run")
+AgentModel = Annotated[str, Field(pattern=r"^[\w][\w./:@+-]{0,159}$")]
 
 
 class SessionStart(Strict):
@@ -25,6 +27,8 @@ class SessionStart(Strict):
     preset: Literal[PRESETS] = "free"  # type: ignore[valid-type]
     detail: Annotated[str, Field(max_length=8000)] = ""
     with_brief: bool = False
+    provider: AgentProvider | None = None
+    model: AgentModel | None = None
     worktree: bool | None = None  # its own folder and branch; None: as the settings say (tasks)
     cols: Annotated[int, Field(ge=20, le=500)] = 120
     rows: Annotated[int, Field(ge=5, le=200)] = 32
@@ -53,6 +57,8 @@ class NewProjectStart(Strict):
     name: Annotated[str, Field(min_length=1, max_length=120)]
     folder: Annotated[str, Field(min_length=3, max_length=500)]
     description: Annotated[str, Field(max_length=8000)] = ""
+    provider: AgentProvider | None = None
+    model: AgentModel | None = None
     cols: Annotated[int, Field(ge=20, le=500)] = 120
     rows: Annotated[int, Field(ge=5, le=200)] = 32
 
@@ -102,6 +108,21 @@ class TerminalResize(Strict):
     rows: Annotated[int, Field(ge=5, le=200)]
 
 
+class CodexStart(Strict):
+    """Open Codex in a project folder or with a task's brief."""
+
+    project_id: uuid.UUID | None = None
+    task_id: uuid.UUID | None = None
+    cols: Annotated[int, Field(ge=20, le=500)] = 120
+    rows: Annotated[int, Field(ge=5, le=200)] = 32
+
+    @model_validator(mode="after")
+    def _one(self) -> CodexStart:
+        if (self.project_id is None) == (self.task_id is None):
+            raise ValueError("pick a project or a task")
+        return self
+
+
 class ResumeStart(Strict):
     """Reopen a Claude Code conversation in Cairn, in its own folder. `take_over` closes the
     Claude Code that has it open outside Cairn first: one conversation, one Claude."""
@@ -111,6 +132,14 @@ class ResumeStart(Strict):
     take_over: bool = False
     cols: Annotated[int, Field(ge=20, le=500)] = 120
     rows: Annotated[int, Field(ge=5, le=200)] = 32
+
+
+class AgentResume(Strict):
+    """Resume a known native conversation without choosing a different thread by recency."""
+
+    provider: AgentProvider
+    cli_session_id: uuid.UUID
+    cwd: Annotated[str, Field(min_length=3, max_length=500)] | None = None
 
 
 class FromGithub(Strict):

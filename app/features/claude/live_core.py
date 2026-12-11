@@ -292,13 +292,14 @@ def _processes(pid: int) -> list[dict[str, Any]]:
 def _running() -> list[dict[str, Any]]:
     """Every Claude Code running on this machine, in Cairn or not."""
     found = []
-    for row in terminal_core.sessions():
+    for row in terminal_core.sessions(kind=None):
         if not terminal_core.is_running(row.id):
             continue
         facts = claude_core.describe(row)
         found.append(
             {
                 "key": str(row.id),
+                "provider": row.kind,
                 "pid": row.pid,
                 "cwd": row.cwd,
                 "conversation": facts["cli_session_id"],
@@ -307,7 +308,7 @@ def _running() -> list[dict[str, Any]]:
                 "project": facts["project"],
                 "usage": facts["usage"],
                 "started": row.created_at.timestamp(),
-                "open": facts["url"],
+                "open": facts["agent_url"],
                 "task": facts["task"],
             }
         )
@@ -315,6 +316,7 @@ def _running() -> list[dict[str, Any]]:
         found.append(
             {
                 "key": f"pid-{facts['pid']}",
+                "provider": "claude",
                 "pid": facts["pid"],
                 "cwd": facts["cwd"],
                 "conversation": facts["cli_session_id"],
@@ -359,6 +361,8 @@ def _items(calls: list[Call]) -> list[dict[str, Any]]:
 
 def _state(session: dict[str, Any]) -> str:
     """working / waiting, from Claude Code's registry, or from the transcript's last change."""
+    if session.get("provider", "claude") != "claude":
+        return "running"
     status = transcript_core.registered_status(session["pid"])
     if status is not None:
         return "working" if status == "busy" else "waiting"
@@ -378,8 +382,8 @@ def _session(build: _Builder, session: dict[str, Any], full: bool) -> None:
         None,
         "session",
         session["title"],
-        "fa-claude",
-        live=working,
+        "fa-claude" if session.get("provider", "claude") == "claude" else "fa-terminal",
+        live=working or state == "running",
         state=state,
         cwd=cwd,
         where=session["where"],
@@ -569,7 +573,7 @@ def at_work() -> list[dict[str, Any]]:
     """The tasks a running session is on, for the plan's graph: each with the tasks that hold it
     (a case is lit for its subtasks), whether Claude works now, and on what."""
     found = []
-    for row in terminal_core.sessions():
+    for row in terminal_core.sessions(kind=None):
         if row.task_id is None or not terminal_core.is_running(row.id):
             continue
         task = db.session.get(Task, row.task_id)
@@ -580,8 +584,9 @@ def at_work() -> list[dict[str, Any]]:
             holders.append(str(parent))
             above = db.session.get(Task, parent)
             parent = above.parent_id if above is not None else None
-        usage = transcript_core.session_usage(row.cwd, str(row.cli_session_id))
-        state = _state({"pid": row.pid, "usage": usage.as_dict()})
+        facts = claude_core.describe(row)
+        usage = facts["usage"]
+        state = _state({"pid": row.pid, "usage": usage, "provider": row.kind})
         found.append(
             {
                 "session": str(row.id),
@@ -589,9 +594,9 @@ def at_work() -> list[dict[str, Any]]:
                 "title": task.title,
                 "holders": holders,
                 "state": state,
-                "now": usage.now if state == "working" else "",
+                "now": usage["now"] if state == "working" else "",
                 "graph": f"/claude/live?session={row.id}",
-                "terminal": f"/claude/sessions/{row.id}",
+                "terminal": facts["agent_url"],
             }
         )
     return found

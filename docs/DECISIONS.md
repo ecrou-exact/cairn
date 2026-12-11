@@ -592,3 +592,20 @@
 
 ## D-107 · 2026-11-25 · accepted — Entries removed in Kimai are said, and put back by the owner
 - A day sent then removed in Kimai showed nothing. The preview says how many entries are no longer there; **Put them back** makes them drafts again (the owner's click, not an MCP tool; nothing is sent). Only an entry Kimai answers 404 for, after its list answered: one it still holds is never made twice.
+
+## D-108 · 2026-12-07 · accepted — Codex in project and task terminals
+
+- Start the owner's local Codex CLI in the existing terminal. A task launch sends the Markdown brief and uses the same task worktree setting as Claude.
+- Store Codex runs alongside other terminal records under `kind=codex`. List running and ended launches in the Codex dashboard and the project and task tabs. Codex keeps its own conversation history.
+
+## D-109 · 2026-12-07 · accepted — One AI workspace with selectable providers
+
+- The AI launcher and dashboard use one provider selector and the existing presets, worktree settings, terminal, and session records. The default is configurable, with Claude Code as the default for existing installations.
+- Codex and Ollama use the Codex CLI. Selecting Ollama points the runtime at Ollama's configurable Responses API URL and the chosen model. Each run gets Cairn's instructions and stdio MCP server. The MCP client prompts for writes unless the owner enables the existing Cairn write setting.
+- The shared graph tracks every agent terminal. Claude Code's native usage, local transcript and outside-session data are available through its provider views. Existing session and API URLs continue to resolve.
+
+## D-110 · 2026-12-11 · accepted — Codex and Ollama history in the AI dashboard
+
+- Discover conversations in the CLI's local state database and active writer handles. Join a Cairn terminal to a native conversation using the process and its recorded thread ID. When the evidence is ambiguous, leave it unlinked.
+- Read reported context, cumulative tokens, and Codex account limits from the CLI's saved usage data. Run a Cairn terminal with its own embedded Codex app server so it owns its writer and carries its Cairn configuration.
+- Resume with the exact native UUID, saved folder and model provider. Keep the existing project and task links and use the saved model when the CLI reports it. A conversation held by an outside writer is resumed after it is closed there.

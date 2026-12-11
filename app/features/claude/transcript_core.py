@@ -45,6 +45,8 @@ class Usage:
     now: str = ""  # what Claude does or did last, in words
     now_icon: str = ""
     events: list = field(default_factory=list)  # the last few: {"at", "who", "icon", "label"}
+    total_tokens: int = 0
+    rate_limits: list = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return asdict(self)
