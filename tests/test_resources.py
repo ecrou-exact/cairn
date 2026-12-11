@@ -387,6 +387,6 @@ def test_skills_have_their_category(signed_in):
     made = signed_in.post("/resources/new", data={"kind": "skill", "title": "Style", "body": "Be brief."})
     assert made.status_code == 302
     page = signed_in.get("/resources?kind=skill").data
-    assert b"Claude skills" in page and b"Style" in page
-    assert b"Given to every Claude session" in signed_in.get(made.location).data
+    assert b"Agent skills" in page and b"Style" in page
+    assert b"Given to every agent session" in signed_in.get(made.location).data
     assert signed_in.post("/resources/new", data={"kind": "skill", "title": "Empty"}).status_code == 422

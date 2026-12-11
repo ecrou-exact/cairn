@@ -1,13 +1,12 @@
-"""Claude Code in a terminal inside Cairn (D-050).
+"""Interactive terminals inside Cairn (D-050).
 
-The owner's own `claude` runs in a pseudo-terminal, in the project's folder, with the owner's
-own sign-in and settings: Cairn does not drive it, it hosts it. One `Terminal` per session,
+The local coding agent runs in a pseudo-terminal, in the project's folder, with the owner's
+sign-in and settings. There is one `Terminal` per session,
 kept in this (web) process while it runs, so leaving the page does not stop it; its output is
 kept (up to `SCROLLBACK` characters) so a page that comes back, or a dropped stream, resumes
 where it was.
 
-Only the configured Claude Code executable is ever started (argv list, no shell), in a
-folder the owner chose (a project's, or any when free, D-056). Every start and end is logged.
+Coding agents run as local executables in a folder the owner chose. Every start and end is logged.
 """
 
 from __future__ import annotations
@@ -19,21 +18,33 @@ import re
 import shutil
 import sys
 import threading
+import time
 import uuid
 from collections import deque
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import psutil
 from flask import current_app
-from sqlalchemy import select
+from sqlalchemy import select, update
 
+from app.core.agents import AGENTS, AgentProvider
 from app.core.db_class.base import utcnow
 from app.core.db_class.claude import ClaudeSession
 from app.core.db_class.planning import Project, Task
 from app.core.extensions import db
-from app.core.schema.claude import NewProjectStart, OutsideStop, ResumeStart, SessionLink, SessionStart
+from app.core.schema.claude import (
+    AgentResume,
+    CodexStart,
+    NewProjectStart,
+    OutsideAgent,
+    OutsideStop,
+    ResumeStart,
+    SessionLink,
+    SessionStart,
+)
 from app.core.schema.planning import ProjectCreate
 from app.core.utils.actor import acting_as
 from app.core.utils.events import publish
@@ -41,6 +52,7 @@ from app.core.utils.history import batch
 from app.core.utils.logger import log_action
 from app.core.utils.settings import get_setting
 from app.features.claude import (
+    codex_history,
     conversation_view,
     main_core,
     mcp_server,
@@ -96,6 +108,12 @@ class Terminal:
     left: bool = False
     reader: threading.Thread | None = None
     cond: threading.Condition = field(default_factory=threading.Condition)
+    started: float = field(default_factory=time.time)
+    native_ids: set[uuid.UUID] = field(default_factory=set)
+
+    def observe_native(self) -> None:
+        if self.kind in codex_history.CODEX_KINDS:
+            self.native_ids.update(codex_history.open_threads(self.pty.pid, self.started))
 
     def append(self, text: str) -> None:
         with self.cond:
@@ -121,7 +139,7 @@ class Terminal:
 
 
 _terminals: dict[uuid.UUID, Terminal] = {}
-_lock = threading.Lock()
+_lock = threading.RLock()
 
 
 def _terminal(session_id: uuid.UUID) -> Terminal:
@@ -141,16 +159,17 @@ def _existing_folder(text: str) -> Path:
     return folder
 
 
-def _where(data: SessionStart) -> tuple[Project | None, Task | None, Path]:
-    if data.folder is not None:
-        folder = _existing_folder(data.folder)
-        return place_core.project_for(str(folder)), None, folder
-    task = db.session.get(Task, data.task_id) if data.task_id else None
-    if data.task_id and (task is None or task.is_deleted):
+def _project_folder(
+    project_id: uuid.UUID | None, task_id: uuid.UUID | None
+) -> tuple[Project, Task | None, Path]:
+    task = db.session.get(Task, task_id) if task_id else None
+    if task_id and (task is None or task.is_deleted):
         raise TerminalError("This task does not exist.")
-    project = task.project if task is not None else db.session.get(Project, data.project_id)
+    project = task.project if task is not None else db.session.get(Project, project_id)
     if project is None or project.is_deleted:
-        raise TerminalError("Claude runs in a project's folder: put this task in a project first.")
+        if task is not None:
+            raise TerminalError("Put this task in a project first.")
+        raise TerminalError("This project does not exist.")
     if not project.local_path:
         raise TerminalError(f"Set the local folder of “{project.name}” first (Edit the project).")
     folder = Path(project.local_path).expanduser()
@@ -174,7 +193,7 @@ def _environment() -> dict[str, str]:
 PRESET_INFO = {
     "free": {
         "label": "Work freely",
-        "icon": "fa-claude",
+        "icon": "fa-terminal",
         "asks": "",
         "hint": "Anything to start with (optional)",
     },
@@ -221,16 +240,17 @@ def _brief(task: Task) -> str:
     return brief
 
 
+def _task_message(task: Task) -> str:
+    return f"I want to work on this task, tracked in Cairn. Here is its brief:\n\n{_brief(task)}"
+
+
 def _first_message(data: SessionStart, task: Task | None) -> str | None:
     """The message Claude Code starts with, from the preset and the owner's words."""
     words = data.detail.strip()
     about = f"\n\nThis is about the task “{task.title}” tracked in Cairn." if task is not None else ""
     if data.preset == "task" and task is not None:
         extra = f"\n\nAlso: {words}" if words else ""
-        return (
-            f"I want to work on this task, tracked in Cairn. Here is its brief:\n\n{_brief(task)}{extra}"
-            f"\n\n{KEEP_THE_TASK.format(task_id=task.id)}"
-        )
+        return f"{_task_message(task)}{extra}\n\n{KEEP_THE_TASK.format(task_id=task.id)}"
     if data.preset == "pr":
         return (
             f"Take care of this pull request: {words}\n"
@@ -312,41 +332,41 @@ def _title(data: SessionStart, name: str, task: Task | None) -> str:
     return task.title if task is not None else name
 
 
-def _rules_file(session_id: uuid.UUID, project: Project | None, cwd: str) -> Path:
-    """The owner's rules and the project's instructions, appended to Claude Code's system
-    prompt (a file: a command line is limited to 32k characters on Windows)."""
-    folder = Path(current_app.config["CAIRN_DATA_DIR"]) / "claude"
-    folder.mkdir(parents=True, exist_ok=True)
+def _rules(project: Project | None, cwd: str) -> str:
     rules = get_setting("claude.rules")
     text = "Rules from the owner, set in Cairn:\n" + "\n".join(f"- {rule}" for rule in rules)
     if project is not None and project.claude_instructions_md.strip():
         text += (
             f"\n\nInstructions for the project “{project.name}”:\n{project.claude_instructions_md.strip()}"
         )
-    text += main_core.rules(cwd) + worktrees_core.rules(cwd)
+    return text + main_core.rules(cwd) + worktrees_core.rules(cwd)
+
+
+def _rules_file(session_id: uuid.UUID, project: Project | None, cwd: str) -> Path:
+    folder = Path(current_app.config["CAIRN_DATA_DIR"]) / "claude"
+    folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{session_id}.md"
-    path.write_text(text + "\n", encoding="utf-8")
+    path.write_text(_rules(project, cwd) + "\n", encoding="utf-8")
     return path
+
+
+def _mcp_launch(session_id: uuid.UUID) -> dict[str, Any]:
+    manage = Path(current_app.root_path).parent / "manage.py"
+    return {
+        "command": sys.executable,
+        "args": [str(manage), "mcp"],
+        "env": {
+            "CAIRN_MCP_SESSION": str(session_id),
+            "CAIRN_DATA_DIR": str(current_app.config["CAIRN_DATA_DIR"]),
+        },
+    }
 
 
 def _mcp_config(session_id: uuid.UUID) -> Path:
     """Cairn's MCP server for this session (D-052), started by Claude Code over stdio."""
     folder = Path(current_app.config["CAIRN_DATA_DIR"]) / "claude"
     folder.mkdir(parents=True, exist_ok=True)
-    manage = Path(current_app.root_path).parent / "manage.py"
-    config = {
-        "mcpServers": {
-            mcp_server.SERVER_NAME: {
-                "type": "stdio",
-                "command": sys.executable,
-                "args": [str(manage), "mcp"],
-                "env": {
-                    "CAIRN_MCP_SESSION": str(session_id),
-                    "CAIRN_DATA_DIR": str(current_app.config["CAIRN_DATA_DIR"]),
-                },
-            }
-        }
-    }
+    config = {"mcpServers": {mcp_server.SERVER_NAME: {"type": "stdio", **_mcp_launch(session_id)}}}
     path = folder / f"{session_id}.mcp.json"
     path.write_text(json.dumps(config, indent=2), encoding="utf-8")
     return path
@@ -391,20 +411,167 @@ def command(
     return argv
 
 
-def start(data: SessionStart) -> ClaudeSession:
-    """Open Claude Code in a terminal, in the project's or the given folder, for what `data` asks (D-050)."""
-    project, task, folder = _where(data)
-    wanted = data.worktree
+def _work_folder(project: Project | None, task: Task | None, folder: Path, wanted: bool | None) -> Path:
     if wanted is None:  # on a task, unless the settings say otherwise or it is not a git folder
         wanted = task is not None and get_setting("claude.worktrees") and worktrees_core.is_repository(folder)
     if wanted and project is not None:
         try:
-            folder = Path(worktrees_core.open_for(project, task, folder).path)
+            return Path(worktrees_core.open_for(project, task, folder).path)
         except worktrees_core.WorktreeError as exc:
             raise TerminalError(str(exc)) from exc
+    return folder
+
+
+def start(data: SessionStart) -> ClaudeSession:
+    """Open an agent in a project, task worktree or free folder."""
+    provider = data.provider or "claude"
+    model = _agent_model(provider, data.model)
+    if data.folder is None:
+        project, task, folder = _project_folder(data.project_id, data.task_id)
+    else:
+        folder = _existing_folder(data.folder)
+        project, task = place_core.project_for(str(folder)), None
+    folder = _work_folder(project, task, folder, data.worktree)
     message = _first_message(data, task)
     title = _title(data, project.name if project else folder.name or str(folder), task)
-    return _launch(project, task, folder, message, title, cols=data.cols, rows=data.rows, preset=data.preset)
+    return _launch(
+        project,
+        task,
+        folder,
+        message,
+        title,
+        cols=data.cols,
+        rows=data.rows,
+        preset=data.preset,
+        provider=provider,
+        model=model,
+    )
+
+
+def _codex_command() -> list[str]:
+    """Resolve the local CLI, including npm's Windows shim without executing a batch file."""
+    executable = shutil.which("codex")
+    if executable and sys.platform == "win32" and Path(executable).suffix.lower() in {".cmd", ".bat"}:
+        npm_bin = Path(executable).parent
+        script = npm_bin / "node_modules" / "@openai" / "codex" / "bin" / "codex.js"
+        node = npm_bin / "node.exe"
+        runtime = str(node) if node.is_file() else shutil.which("node.exe")
+        if runtime and script.is_file():
+            return [runtime, str(script)]
+    elif executable:
+        return [executable]
+    raise TerminalError("Codex CLI was not found on Cairn's PATH. Install it for the user running Cairn.")
+
+
+def start_codex(data: CodexStart) -> ClaudeSession:
+    return start(SessionStart(**data.model_dump(), with_brief=bool(data.task_id), provider="codex"))
+
+
+def _agent_model(provider: AgentProvider, model: str | None) -> str | None:
+    if provider == "ollama" and not model:
+        model = get_setting("agents.ollama_model")
+        if not model:
+            raise TerminalError(
+                "Choose an installed Ollama model or set the default Ollama model in Settings."
+            )
+    return model
+
+
+def _codex_mcp(session_id: uuid.UUID) -> str:
+    settings = _mcp_launch(session_id)
+    env = ", ".join(
+        f"{key}={json.dumps(value, ensure_ascii=False)}" for key, value in settings["env"].items()
+    )
+    tools = ", ".join(
+        f'{name}={{approval_mode="approve"}}'
+        for name in (
+            *mcp_server.READ_TOOLS,
+            *mcp_server.PROPOSAL_TOOLS,
+        )
+    )
+    approval = "approve" if get_setting("claude.cairn_writes_allowed") else "prompt"
+    command = json.dumps(settings["command"], ensure_ascii=False)
+    return (
+        f"mcp_servers.{mcp_server.SERVER_NAME}={{command={command}, "
+        f"args={json.dumps(settings['args'], ensure_ascii=False)}, env={{{env}}}, enabled=true, "
+        f'default_tools_approval_mode="{approval}", tools={{{tools}}}}}'
+    )
+
+
+def _launch_codex(
+    project: Project | None,
+    task: Task | None,
+    folder: Path,
+    message: str | None,
+    title: str,
+    *,
+    cols: int,
+    rows: int,
+    provider: AgentProvider,
+    model: str | None,
+    preset: str,
+    add_dir: Path | None,
+    resume: uuid.UUID | None = None,
+    model_provider: str | None = None,
+) -> ClaudeSession:
+    executable = _codex_command()
+    if resume:
+        executable.append("resume")
+    executable.append("--no-daemon")
+    model = _agent_model(provider, model)
+    env = _environment()
+    if provider == "ollama":
+        model_provider = model_provider or "cairn_ollama"
+        url = get_setting("agents.ollama_url")
+        if model_provider == "ollama":
+            env["CODEX_OSS_BASE_URL"] = url
+        elif model_provider in codex_history.OLLAMA_PROVIDERS:
+            executable.extend(
+                (
+                    "-c",
+                    f'model_providers.{model_provider}={{name="Ollama", base_url={json.dumps(url)}, '
+                    'wire_api="responses"}',
+                )
+            )
+    if model_provider:
+        executable.extend(("-c", f"model_provider={json.dumps(model_provider)}"))
+    if model:
+        executable.extend(("--model", model))
+    if add_dir is not None:
+        executable.extend(("--add-dir", str(add_dir)))
+
+    def build(session: ClaudeSession) -> tuple[list[str], tuple[Path, ...]]:
+        rules = _rules(project, session.cwd)
+        path = Path(current_app.config["CAIRN_DATA_DIR"]) / "claude" / f"{session.id}-skills"
+        skills = skills_core.write_plugin(path, skills_core.for_session(project, task))
+        if skills:
+            files = sorted((skills / "skills").glob("*/SKILL.md"))
+            if files:
+                rules += "\nCairn skills for this session. Read the relevant SKILL.md before using it:\n"
+                rules += "\n".join(f"- {file.parent.name}: {file}" for file in files)
+        instructions = json.dumps(rules, ensure_ascii=False)
+        argv = [*executable, "-c", _codex_mcp(session.id), "-c", f"developer_instructions={instructions}"]
+        if resume:
+            argv.extend(("--", str(resume)))
+        elif message:
+            argv.extend(("--", message.replace("\0", "\ufffd")))
+        return argv, (skills,) if skills else ()
+
+    for key in ("CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_TOOL_CALL_ID"):
+        env.pop(key, None)
+    return open_session(
+        kind=provider,
+        folder=folder,
+        title=title,
+        build=build,
+        env=env,
+        project=project,
+        task=task,
+        cli_session_id=resume,
+        cols=cols,
+        rows=rows,
+        meta={"preset": preset, "model": model},
+    )
 
 
 def _read_message(name: str) -> str:
@@ -421,8 +588,8 @@ def link(session_id: uuid.UUID, data: SessionLink) -> tuple[ClaudeSession, Claud
     and, when Claude was asked to read a new project's folder, the session that reads it: a
     separate one, so nothing is ever typed into a conversation in progress."""
     session = get(session_id)
-    if session.kind != "claude":
-        raise TerminalError("Only a Claude session can be linked.")
+    if session.kind not in AGENTS:
+        raise TerminalError("Only an AI session can be linked.")
     with batch():
         folder = _existing_folder(data.folder or session.cwd)
         if data.name is not None:
@@ -442,7 +609,7 @@ def link(session_id: uuid.UUID, data: SessionLink) -> tuple[ClaudeSession, Claud
                 target_id=session.id,
                 diff={"project_id": [str(before) if before else None, str(after) if after else None]},
             )
-            publish("claude.changed", {"id": str(session.id), "status": session.status})
+            _publish_session(session)
     if project is None or data.name is None or not data.read:
         return session, None
     reader = _launch(
@@ -454,6 +621,7 @@ def link(session_id: uuid.UUID, data: SessionLink) -> tuple[ClaudeSession, Claud
         cols=120,
         rows=32,
         preset="read",
+        provider=session.kind,
     )
     return session, reader
 
@@ -461,6 +629,8 @@ def link(session_id: uuid.UUID, data: SessionLink) -> tuple[ClaudeSession, Claud
 def start_new_project(data: NewProjectStart) -> ClaudeSession:
     """Create the project (and its folder when missing), then Claude Code in it (D-051): to set
     it up, or to read it when it has files (D-056)."""
+    provider = data.provider or "claude"
+    model = _agent_model(provider, data.model)
     folder = Path(data.folder).expanduser()
     if not folder.is_absolute():
         raise TerminalError("Give the folder's full path (for example C:\\Users\\me\\code\\new-app).")
@@ -498,6 +668,8 @@ def start_new_project(data: NewProjectStart) -> ClaudeSession:
             cols=data.cols,
             rows=data.rows,
             preset="setup",
+            provider=provider,
+            model=model,
         )
 
 
@@ -529,22 +701,117 @@ def view_outside(data: OutsideStop) -> ClaudeSession:
     path = transcript_core.transcript_path(found["cwd"], conversation) if conversation else None
     if path is None or not path.is_file():
         raise TerminalError("Nothing was said in this conversation yet.")
-    for row in sessions(kind="log"):
-        if row.cli_session_id == uuid.UUID(conversation) and is_running(row.id):
+    return _view_conversation(
+        path, Path(found["cwd"]), uuid.UUID(conversation), data.pid, "claude", found["usage"]["title"]
+    )
+
+
+def _view_conversation(
+    path: Path, folder: Path, key: uuid.UUID, pid: int, provider: str, title: str
+) -> ClaudeSession:
+    for row in db.session.scalars(session_query(kind="log").where(ClaudeSession.cli_session_id == key)):
+        if is_running(row.id):
             return row
+    argv = [sys.executable, str(Path(conversation_view.__file__).resolve()), str(path)]
+    if provider in codex_history.CODEX_KINDS:
+        argv.append("codex")
     return open_session(
         kind="log",
-        folder=Path(found["cwd"]),
-        title=f"Claude · {found['usage']['title'] or Path(found['cwd']).name}",
-        build=lambda session: (
-            [sys.executable, str(Path(conversation_view.__file__).resolve()), str(path)],
-            (),
-        ),
+        folder=folder,
+        title=f"{AGENTS[provider]} · {title or folder.name}",
+        build=lambda session: (argv, ()),
         env=_environment(),
-        project=place_core.project_for(found["cwd"]),
-        cli_session_id=uuid.UUID(conversation),
-        meta={"conversation": conversation, "pid": data.pid},
+        project=place_core.project_for(str(folder)),
+        cli_session_id=key,
+        meta={"conversation": str(key), "pid": pid, "provider": provider},
     )
+
+
+def outside_writers(active: list[codex_history.Writer]) -> list[codex_history.Writer]:
+    """Exclude Cairn terminals and their native CLI child processes."""
+    with _lock:
+        terminals = [
+            (t.pty.pid, t.started) for t in _terminals.values() if t.kind in codex_history.CODEX_KINDS
+        ]
+    known = running_pids()
+    for pid, started in terminals:
+        known.update(codex_history.process_ids(pid, started))
+    return [writer for writer in active if writer.pid not in known]
+
+
+def _outside_agent(
+    data: OutsideAgent, active: list[codex_history.Writer]
+) -> tuple[codex_history.Writer, codex_history.Thread | None]:
+    key = data.cli_session_id
+    thread = codex_history.threads({key}).get(key) if key else None
+    if key and (
+        thread is None or thread.kind != data.provider or thread.source not in codex_history.INTERACTIVE
+    ):
+        raise TerminalError("This conversation is unavailable.")
+    for writer in outside_writers(active):
+        if writer.pid != data.pid or abs(writer.started - data.started) > 0.001:
+            continue
+        if key in writer.conversations or (
+            key is None and not writer.conversations and writer.kind == data.provider
+        ):
+            return writer, thread
+    raise TerminalError("This session is no longer open outside Cairn.")
+
+
+def view_agent_outside(data: OutsideAgent) -> ClaudeSession:
+    writer, thread = _outside_agent(data, codex_history.writers())
+    if thread is None or not thread.path.is_file():
+        raise TerminalError("There is no saved transcript for this session.")
+    return _view_conversation(thread.path, Path(thread.cwd), thread.id, writer.pid, thread.kind, thread.title)
+
+
+def _close_outside_agent(data: OutsideAgent, active: list[codex_history.Writer], action: str) -> None:
+    writer, _ = _outside_agent(data, active)
+    if not codex_history.can_stop(writer, active):
+        raise TerminalError("Close this session in its original terminal or editor.")
+    try:
+        process = psutil.Process(writer.pid)
+        if abs(process.create_time() - writer.started) > 0.001:
+            raise TerminalError("This session is no longer open outside Cairn.")
+        if data.cli_session_id and codex_history.open_threads(writer.pid, writer.started) != {
+            data.cli_session_id
+        }:
+            raise TerminalError(
+                "The terminal no longer holds just this conversation. Close it in its original client."
+            )
+        process.terminate()
+        process.wait(timeout=CLOSE_WAIT)
+    except psutil.NoSuchProcess:
+        pass  # it closed during the action
+    except (OSError, psutil.AccessDenied, psutil.TimeoutExpired) as exc:
+        raise TerminalError(
+            "The terminal could not be closed. Close it in its original terminal or editor."
+        ) from exc
+    with batch():
+        log_action(
+            f"{data.provider}_session.{action}",
+            target_type="claude_session",
+            meta={
+                "cli_session_id": str(data.cli_session_id) if data.cli_session_id else None,
+                "pid": data.pid,
+            },
+        )
+        publish("agents.changed", {"id": str(data.cli_session_id or data.pid), "status": "ended"})
+
+
+def stop_agent_outside(data: OutsideAgent) -> None:
+    with _resume_lock:
+        _close_outside_agent(data, codex_history.writers(), "stop_outside")
+
+
+def move_agent_outside(data: OutsideAgent) -> ClaudeSession:
+    if data.cli_session_id is None:
+        raise TerminalError("There is no saved conversation to move.")
+    return resume_agent(AgentResume(provider=data.provider, cli_session_id=data.cli_session_id), outside=data)
+
+
+def outside_agent_action(data: OutsideAgent, action: str) -> ClaudeSession | None:
+    return {"view": view_agent_outside, "stop": stop_agent_outside, "move": move_agent_outside}[action](data)
 
 
 def _close_outside(pids: list[int], conversation: str | None, action: str) -> None:
@@ -588,11 +855,11 @@ def _close_outside(pids: list[int], conversation: str | None, action: str) -> No
         )
 
 
-def _last_link(cli_session_id: uuid.UUID) -> tuple[Project | None, Task | None] | None:
+def _last_link(cli_session_id: uuid.UUID, kind: str = "claude") -> tuple[Project | None, Task | None] | None:
     """What this conversation was last linked to in Cairn (None: it never ran here)."""
     last = db.session.scalar(
         select(ClaudeSession)
-        .where(ClaudeSession.cli_session_id == cli_session_id, ClaudeSession.kind == "claude")
+        .where(ClaudeSession.cli_session_id == cli_session_id, ClaudeSession.kind == kind)
         .order_by(ClaudeSession.created_at.desc())
         .limit(1)
     )
@@ -647,6 +914,92 @@ def resume(data: ResumeStart) -> ClaudeSession:
     )
 
 
+_resume_lock = threading.Lock()
+
+
+def resume_agent(data: AgentResume, *, outside: OutsideAgent | None = None) -> ClaudeSession:
+    """Resume the named conversation exactly, in its saved working directory."""
+    if data.provider == "claude":
+        if not data.cwd:
+            raise TerminalError("The Claude conversation's folder is required.")
+        return resume(ResumeStart(cli_session_id=data.cli_session_id, cwd=data.cwd))
+    with _resume_lock:
+        key = data.cli_session_id
+        thread = codex_history.threads({key}).get(key)
+        if not thread or thread.kind != data.provider or not thread.path.is_file():
+            raise TerminalError("This conversation is unavailable in the local Codex history.")
+        folder = _existing_folder(thread.cwd)
+        active = codex_history.writers()
+        running = session_query(kind=data.provider).where(ClaudeSession.status == "running")
+        for row in list(db.session.scalars(running)):
+            if not is_running(row.id):
+                continue
+            native = native_thread(row, active)
+            if row.cli_session_id == key or (native and native.id == key):
+                return row
+        if outside is not None:
+            _codex_command()  # check launch prerequisites before closing the original terminal
+            _agent_model(data.provider, thread.model or None)
+            _close_outside_agent(outside, active, "take_over")
+            active = codex_history.writers()
+        if any(key in writer.conversations for writer in active):
+            raise TerminalError(
+                "This conversation is open outside Cairn. Close it there before resuming here."
+            )
+        project, task = _last_link(key, data.provider) or (place_core.project_for(str(folder)), None)
+        return _launch_codex(
+            project,
+            task,
+            folder,
+            None,
+            thread.title or (task.title if task else folder.name),
+            cols=120,
+            rows=32,
+            provider=data.provider,
+            model=thread.model or None,
+            preset="resume",
+            add_dir=main_core.code_folder() if folder == main_core.folder() else None,
+            resume=key,
+            model_provider=thread.model_provider or None,
+        )
+
+
+def native_thread(
+    row: ClaudeSession,
+    active: list[codex_history.Writer] | None = None,
+    observed: set[uuid.UUID] | None = None,
+) -> codex_history.Thread | None:
+    if row.kind not in codex_history.CODEX_KINDS:
+        return None
+    thread = codex_history.threads({row.cli_session_id}).get(row.cli_session_id)
+    if thread and thread.kind == row.kind:
+        return thread
+    thread = codex_history.match(
+        row.pid,
+        row.created_at.timestamp(),
+        row.ended_at.timestamp() if row.ended_at else None,
+        row.cwd,
+        row.kind,
+        active,
+        observed,
+    )
+    if thread and row.cli_session_id != thread.id:
+        with batch(), acting_as("system"):
+            recorded = db.session.execute(
+                update(ClaudeSession)
+                .where(ClaudeSession.id == row.id, ClaudeSession.cli_session_id == row.cli_session_id)
+                .values(cli_session_id=thread.id)
+            )
+            if recorded.rowcount:
+                log_action(
+                    f"{row.kind}_session.conversation",
+                    target_type="claude_session",
+                    target_id=row.id,
+                    meta={"conversation": str(thread.id)},
+                )
+    return thread
+
+
 def open_claude(
     folder: Path,
     title: str,
@@ -654,10 +1007,21 @@ def open_claude(
     preset: str,
     resume: uuid.UUID | None = None,
     add_dir: Path | None = None,
+    provider: AgentProvider = "claude",
 ) -> ClaudeSession:
     """Claude Code in a folder of Cairn's own, free of any project."""
     return _launch(
-        None, None, folder, None, title, cols=120, rows=32, preset=preset, resume=resume, add_dir=add_dir
+        None,
+        None,
+        folder,
+        None,
+        title,
+        cols=120,
+        rows=32,
+        preset=preset,
+        resume=resume,
+        add_dir=add_dir,
+        provider=provider,
     )
 
 
@@ -673,7 +1037,24 @@ def _launch(
     preset: str,
     resume: uuid.UUID | None = None,
     add_dir: Path | None = None,
+    provider: AgentProvider = "claude",
+    model: str | None = None,
 ) -> ClaudeSession:
+    if provider != "claude":
+        return _launch_codex(
+            project,
+            task,
+            folder,
+            message,
+            title,
+            cols=cols,
+            rows=rows,
+            provider=provider,
+            model=model,
+            preset=preset,
+            add_dir=add_dir,
+            resume=resume,
+        )
     executable = connections_core.claude_code_path()
     if not executable:
         raise TerminalError(
@@ -697,6 +1078,8 @@ def _launch(
             skills=skills,
             add_dir=add_dir,
         )
+        if model:
+            argv[1:1] = ["--model", model]
         return argv, (rules, mcp, *([skills] if skills else []))
 
     return open_session(
@@ -735,36 +1118,41 @@ def open_session(
     the reader thread, the log and the event. `build(session)` gives the argv and the files
     to remove when it ends (it may need the session's id). `spawn(session, argv, **options)`
     starts it otherwise than in a terminal of this process (an instance that survives, D-070)."""
-    with batch():
-        session = ClaudeSession(
-            kind=kind,
-            project_id=project.id if project else None,
-            task_id=task.id if task else None,
-            instance_id=instance_id,
-            port=port,
-            cwd=str(folder),
-            cli_session_id=cli_session_id or uuid.uuid4(),
-            title=title[:200],
-        )
-        db.session.add(session)
-        db.session.flush()
-        argv, files = build(session)
-        try:
-            options = {"cwd": str(folder), "env": env, "cols": cols, "rows": rows}
-            pty = spawn(session, argv, **options) if spawn else Pty.spawn(argv, **options)
-        except OSError as exc:
+    # A session list must see the registered terminal as soon as the start event is committed.
+    with _lock, ExitStack() as cleanup:
+        with batch():
+            session = ClaudeSession(
+                kind=kind,
+                project_id=project.id if project else None,
+                task_id=task.id if task else None,
+                instance_id=instance_id,
+                port=port,
+                cwd=str(folder),
+                cli_session_id=cli_session_id or uuid.uuid4(),
+                title=title[:200],
+            )
+            db.session.add(session)
+            db.session.flush()
+            argv, files = build(session)
             for path in files:
-                _remove(path)
-            raise TerminalError(f"{title} could not start: {exc}") from exc
-        session.pid = pty.pid
-        log_action(
-            f"{kind}_session.start",
-            target_type="claude_session",
-            target_id=session.id,
-            meta={"cwd": session.cwd, "task": str(task.id) if task else None, **(meta or {})},
-        )
-        publish(f"{kind}.changed", {"id": str(session.id), "status": "running"})
-    _follow(Terminal(session.id, pty, tuple(files), kind))
+                cleanup.callback(_remove, path)
+            try:
+                options = {"cwd": str(folder), "env": env, "cols": cols, "rows": rows}
+                pty = spawn(session, argv, **options) if spawn else Pty.spawn(argv, **options)
+            except OSError as exc:
+                raise TerminalError(f"{title} could not start: {exc}") from exc
+            cleanup.callback(pty.exit_code)
+            cleanup.callback(pty.kill)
+            session.pid = pty.pid
+            log_action(
+                f"{kind}_session.start",
+                target_type="claude_session",
+                target_id=session.id,
+                meta={"cwd": session.cwd, "task": str(task.id) if task else None, **(meta or {})},
+            )
+            _publish_session(session)
+        _follow(Terminal(session.id, pty, tuple(files), kind))
+        cleanup.pop_all()
     return session
 
 
@@ -786,6 +1174,7 @@ def _follow(terminal: Terminal) -> None:
 
 def _pump(app: Any, terminal: Terminal) -> None:
     """Read the terminal until it ends, then record how it ended."""
+    next_observation = 0.0
     while True:
         try:
             text = terminal.pty.read()
@@ -795,6 +1184,10 @@ def _pump(app: Any, terminal: Terminal) -> None:
             break
         if text:
             terminal.append(text)
+            now = time.monotonic()
+            if now >= next_observation:
+                terminal.observe_native()
+                next_observation = now + 1
     terminal.finish()
     if terminal.left:  # it goes on: Cairn only stops following it
         with _lock:
@@ -803,13 +1196,17 @@ def _pump(app: Any, terminal: Terminal) -> None:
     code = terminal.pty.exit_code()
     for path in terminal.files:  # the rules, MCP file and skills only live as long as their session
         _remove(path)
-    with app.app_context(), acting_as("system"):
-        record_end(terminal.session_id, code, "")
-    with _lock:
-        _terminals.pop(terminal.session_id, None)
+    try:
+        with app.app_context(), acting_as("system"):
+            record_end(terminal.session_id, code, "", observed=terminal.native_ids.copy())
+    finally:
+        with _lock:
+            _terminals.pop(terminal.session_id, None)
 
 
-def record_end(session_id: uuid.UUID, code: int | None, reason: str) -> None:
+def record_end(
+    session_id: uuid.UUID, code: int | None, reason: str, *, observed: set[uuid.UUID] | None = None
+) -> None:
     """Close a session's row, with how it ended."""
     with batch():
         session = db.session.get(ClaudeSession, session_id)
@@ -821,13 +1218,29 @@ def record_end(session_id: uuid.UUID, code: int | None, reason: str) -> None:
             code,
             reason,
         )
+        native_thread(session, observed=observed)
         log_action(
             f"{session.kind}_session.end",
             target_type="claude_session",
             target_id=session.id,
             meta={"exit_code": code, "reason": reason},
         )
-        publish(f"{session.kind}.changed", {"id": str(session_id), "status": "ended"})
+        _publish_session(session)
+
+
+def _publish_session(session: ClaudeSession) -> None:
+    payload = {"id": str(session.id), "status": session.status}
+    if session.kind in AGENTS:
+        targets = ["agents:sessions"]
+        if session.kind == "codex":
+            targets.append("codex:sessions")
+        if session.project_id:
+            targets.append(f"project:{session.project_id}")
+        if session.task_id:
+            targets.append(f"task:{session.task_id}")
+        payload["targets"] = targets
+        publish("agents.changed", payload)
+    publish(f"{session.kind}.changed", payload)
 
 
 def _remove(path: Path) -> None:
@@ -863,7 +1276,9 @@ def resize(session_id: uuid.UUID, cols: int, rows: int) -> None:
 
 def stop(session_id: uuid.UUID) -> None:
     """Close the session (like closing its terminal). Its end is recorded by the reader."""
-    _terminal(session_id).pty.kill()
+    terminal = _terminal(session_id)
+    terminal.observe_native()
+    terminal.pty.kill()
 
 
 def close_all(wait: float = 10.0, *, survivors: bool = False) -> None:
@@ -877,6 +1292,7 @@ def close_all(wait: float = 10.0, *, survivors: bool = False) -> None:
             terminal.left = True
             terminal.pty.leave()
         else:
+            terminal.observe_native()
             terminal.pty.kill()
         if terminal.reader is not None:
             terminal.reader.join(wait)
@@ -924,29 +1340,48 @@ def get(session_id: uuid.UUID) -> ClaudeSession:
     return session
 
 
-def sessions(
+def session_query(
     *,
     project_id: uuid.UUID | None = None,
     task_id: uuid.UUID | None = None,
-    kind: str = "claude",
+    kind: str | None = "claude",
     instance_id: uuid.UUID | None = None,
-    limit: int = 50,
 ):
-    """Cairn's sessions of one kind, running first, then the most recent. A session recorded
-    as running whose terminal is gone (Cairn was restarted) is closed on the way."""
-    query = select(ClaudeSession).where(ClaudeSession.deleted_at.is_(None), ClaudeSession.kind == kind)
+    query = select(ClaudeSession).where(ClaudeSession.deleted_at.is_(None))
+    query = query.where(ClaudeSession.kind == kind if kind else ClaudeSession.kind.in_(AGENTS))
     if instance_id is not None:
         query = query.where(ClaudeSession.instance_id == instance_id)
     if project_id is not None:
         query = query.where(ClaudeSession.project_id == project_id)
     if task_id is not None:
         query = query.where(ClaudeSession.task_id == task_id)
+    return query
+
+
+def reconcile_session(row: ClaudeSession) -> None:
+    if row.status != "running" or is_running(row.id):
+        return
+    db.session.refresh(row)  # its reader may have just recorded a normal exit
+    if row.status == "running":
+        with acting_as("system"):
+            record_end(row.id, None, "Cairn was restarted while it ran")
+        if row.kind in AGENTS:
+            _remove_session_files(row.id)  # its reader died with the old process
+
+
+def sessions(
+    *,
+    project_id: uuid.UUID | None = None,
+    task_id: uuid.UUID | None = None,
+    kind: str | None = "claude",
+    instance_id: uuid.UUID | None = None,
+    limit: int = 50,
+):
+    """Cairn's sessions of one kind, running first, then the most recent."""
+    query = session_query(project_id=project_id, task_id=task_id, kind=kind, instance_id=instance_id)
     rows = list(db.session.scalars(query.order_by(ClaudeSession.created_at.desc()).limit(limit)))
     for row in rows:
-        if row.status == "running" and not is_running(row.id):
-            with acting_as("system"):
-                record_end(row.id, None, "Cairn was restarted while it ran")
-            _remove_session_files(row.id)  # its reader died with the old process
+        reconcile_session(row)
     rows.sort(key=lambda r: (r.status != "running", -r.created_at.timestamp()))
     return rows
 
@@ -964,7 +1399,7 @@ FROM_GITHUB = (
 )
 
 
-def start_from_github(url: str) -> ClaudeSession:
+def start_from_github(url: str, provider: AgentProvider = "claude") -> ClaudeSession:
     """A Claude that clones a repository nobody started in Cairn, then starts its project (D-086)."""
     from app.features.search.search_core import github_place
 
@@ -992,4 +1427,6 @@ def start_from_github(url: str) -> ClaudeSession:
     )
     message = FROM_GITHUB.format(url=url, repo=repo, target=root / name, checkout=checkout, task=task)
     title = f"From {repo}" + (f" #{what}" if kind in ("pull", "issues") else "")
-    return _launch(None, None, root, message, title[:200])
+    return _launch(
+        None, None, root, message, title[:200], cols=120, rows=32, preset="github", provider=provider
+    )

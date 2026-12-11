@@ -56,8 +56,8 @@
   {{ f.text("stack", "Stack", values, errors, hint="Languages and frameworks, separated by commas.") }}
   {{ f.textarea("links", "Links", values, errors, rows=3, mono=True, hint="One per line: Docs | https://…") }}
   {{ f.text("tags", "Tags", values, errors, hint="Separated by commas.") }}
-  <h2 class="cn-form-section">Claude</h2>
-  {{ f.markdown("claude_instructions_md", "Instructions for Claude", values, errors, hint="Rules for every run on this project's tasks; merged into its generated CLAUDE.md.") }}
+  <h2 class="cn-form-section">AI</h2>
+  {{ f.markdown("claude_instructions_md", "Agent instructions", values, errors, hint="Instructions included when agents work on this project.") }}
   <div class="cn-form-actions">
     <button class="btn btn-primary" type="submit">{{ "Save" if project else "Create the project" }}</button>
     <a class="btn btn-link" href="{{ url_for('projects.detail', slug=project.slug) if project else url_for('projects.index') }}">Cancel</a>

@@ -1,0 +1,45 @@
+{% extends "layout/shell.html" %}
+{% from "macros/agents.html" import agent_launch, external_sessions, session_list %}
+{% from "macros/claude.html" import usage_left %}
+{% block title %}AI{% endblock %}
+{% block styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/components/list.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/claude/claude.css') }}">
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='js/core/live-panels.js') }}"></script>
+<script type="module" src="{{ url_for('static', filename='js/claude/ai-overview.js') }}"></script>{% endblock %}
+{% block content %}
+<header class="cn-page-header cn-page-header-actions">
+  <div><h1>AI sessions</h1><p>Open a coding agent or return to a session.</p></div>
+  {{ agent_launch() }}
+</header>
+<nav class="cn-claude-views" aria-label="AI views">
+  {% if assistant %}<a class="btn btn-outline-secondary" href="{{ url_for('agents.session', session_id=assistant.id) }}">Cairn assistant</a>
+  {% else %}<form method="post" action="{{ url_for('agents.open_assistant') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-outline-secondary" type="submit">Open Cairn assistant</button>
+  </form>{% endif %}
+  <a class="btn btn-outline-secondary" href="{{ url_for('agents.live') }}">Live activity</a>
+  <a class="btn btn-outline-secondary" href="{{ url_for('settings.index', _anchor='agents.default_provider') }}">AI settings</a>
+  <a class="btn btn-outline-secondary" href="{{ url_for('claude.index') }}">Claude Code details</a>
+  <cn-confirm message="Clear ended AI sessions?" detail="Removes ended sessions from Cairn's list. The providers keep their conversations." confirm-label="Clear">
+    <form method="post" action="{{ url_for('agents.clean_agents') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-outline-secondary" type="submit">Clear ended sessions</button></form>
+  </cn-confirm>
+</nav>
+{{ session_list(page, 'agents:sessions') }}
+<section class="cn-claude-section" aria-labelledby="account-limits-title" {% if not activity.codex_limits and not activity.claude_limits.windows %}hidden{% endif %}>
+  <header class="cn-home-head"><h2 id="account-limits-title">Account limits</h2></header>
+  {% if activity.claude_limits.windows %}<p>Claude Code {{ usage_left(activity.claude_limits) }}</p>{% endif %}
+  <p data-ai-codex-limits {% if not activity.codex_limits %}hidden{% endif %}>Codex {% for window in activity.codex_limits %}<span class="cn-badge cn-badge-neutral">{{ window.label }} · {{ window.left }}% left</span> {% endfor %}</p>
+</section>
+<div class="cn-live-notice" id="ai-outside-changed" hidden role="status">Local conversations changed. <a href="{{ request.full_path.rstrip('?') }}">Reload</a></div>
+<section class="cn-claude-section" aria-labelledby="outside-title">
+  <header class="cn-home-head"><h2 id="outside-title">Running outside Cairn</h2></header>
+  {% if activity.outside %}{{ external_sessions(activity.outside, running=True) }}{% else %}<p class="cn-muted">No local sessions detected.</p>{% endif %}
+</section>
+{% if activity.saved %}
+<section class="cn-claude-section" aria-labelledby="saved-title">
+  <header class="cn-home-head"><h2 id="saved-title">Recent local conversations</h2></header>
+  {{ external_sessions(activity.saved) }}
+</section>
+{% endif %}
+{% endblock %}

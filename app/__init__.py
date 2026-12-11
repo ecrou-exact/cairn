@@ -90,7 +90,7 @@ def _register_blueprints(app: Flask) -> None:
     from app.features.about.about import about
     from app.features.account.account import account
     from app.features.changesets.changesets import changesets
-    from app.features.claude.claude import claude
+    from app.features.claude.claude import agents, claude, codex
     from app.features.comments.comments import comments
     from app.features.connections.connections import connections
     from app.features.events.events import events
@@ -125,6 +125,8 @@ def _register_blueprints(app: Flask) -> None:
         comments,
         changesets,
         claude,
+        codex,
+        agents,
         instances,
         connections,
         trash,

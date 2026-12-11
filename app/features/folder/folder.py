@@ -8,6 +8,7 @@ from app.core.jobs import jobs_core
 from app.core.schema.claude import SessionStart
 from app.core.schema.folder import BringInput, DiscoverMake
 from app.core.utils.history import batch
+from app.core.utils.settings import get_setting
 from app.core.utils.web import FormErrors, flash_undo, local_path, validate
 from app.features.changesets.changesets_core import ChangesetError
 from app.features.claude import terminal_core
@@ -96,7 +97,8 @@ def git_run(slug: str):
         flash("This folder is not a copy of the project.", "danger")
         return redirect(url_for("projects.detail", slug=slug, tab="git"))
     try:
-        session = terminal_core.start(SessionStart(folder=wanted, preset="run"))
+        data = SessionStart(folder=wanted, preset="run", provider=get_setting("agents.default_provider"))
+        session = terminal_core.start(data)
     except terminal_core.TerminalError as exc:
         flash(str(exc), "danger")
         return redirect(url_for("projects.detail", slug=slug, tab="git"))

@@ -77,7 +77,7 @@ Rules taken from flask-launchpad's and Rulezet's `CLAUDE.md`:
 - **PR bodies:** `## What changes`, then bold sub-headings per area (`**Case index (/case/)**`), bullet points written as facts, migrations named with their id, screenshots after each area.
 - **Issues:** title in commit style (`new: [rule] cross-format rule families`); body = short user-facing description, bullet list of what the user sees, "Builds on …" with linked issues, link to the plan in `docs/future/…`.
 - **Plans** live in the repo (`docs/future/<topic>.md`, `docs/design/…`, `ROADMAP.md`).
-- **No AI attribution** in this repository and in every repository the app manages — no `Co-Authored-By: Claude`, no "Generated with…". Some upstream projects (Flowintel `AGENTS.md`) allow or require it; the app must follow each managed repo's own rules **except** that the owner's hard rule wins for the owner's commits. To confirm with the owner per project.
+- **AI credit:** Use the `Co-authored-by` commit trailer described in [CONTRIBUTING.md](../CONTRIBUTING.md) for contributions to Cairn. Omit AI attribution in other repositories managed through Cairn unless the owner approves it for that repository.
 - Commit identity: `ecrou-exact <ecrou-exact@users.noreply.github.com>`; the owner's personal e-mail never appears in commits or public files.
 
 ## 5. Docs style

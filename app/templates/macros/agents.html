@@ -1,0 +1,158 @@
+{% from "macros/list.html" import empty_state, pagination, toolbar %}
+{% from "macros/claude.html" import gauge, tokens %}
+{% from "macros/project.html" import project_mark %}
+
+{% macro resume_form(s) -%}
+<form method="post" action="{{ url_for('agents.resume_agent') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="provider" value="{{ s.kind }}">
+  <input type="hidden" name="cli_session_id" value="{{ s.cli_session_id }}">
+  {% if s.kind == 'claude' %}<input type="hidden" name="cwd" value="{{ s.cwd }}">{% endif %}
+  <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+  <button class="btn btn-sm btn-outline-secondary" type="submit"><i class="fa-solid fa-play" aria-hidden="true"></i><span>Resume</span></button>
+</form>
+{%- endmacro %}
+
+{% macro metrics(u) -%}
+<span data-ai-model {% if not u.model %}hidden{% endif %}>{{ u.model }}</span>
+<span data-ai-context {% if not u.window %}hidden{% endif %}>{{ tokens(u) }} context</span>
+<span data-ai-total {% if not u.total_tokens %}hidden{% endif %}>{{ '{:,}'.format(u.total_tokens or 0) }} tokens total</span>
+{%- endmacro %}
+
+{% macro codex_start(target, label, is_task=False, menu=False) -%}
+<form {% if not menu %}class="cn-claude-start"{% endif %} method="post" action="{{ url_for('codex.start_codex') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+  <input type="hidden" name="{{ 'task_id' if is_task else 'project_id' }}" value="{{ target.id }}">
+  <button class="{{ 'cn-menu-item' if menu else 'btn btn-primary' }}" type="submit" {% if menu %}role="menuitem"{% endif %}>
+    <i class="fa-solid fa-terminal" aria-hidden="true"></i><span>{{ label }}</span>
+  </button>
+</form>
+{%- endmacro %}
+
+{% macro session_list(page, target, unified=True) -%}
+<div data-live-target="{{ target }}" data-live-events="{{ 'agents.changed' if unified else 'codex.changed' }}">
+  <div class="cn-live-notice" data-live-notice hidden role="status">
+    <span>{{ 'AI' if unified else 'Codex' }} sessions changed.</span> <a href="{{ request.full_path.rstrip('?') }}">Reload</a>
+  </div>
+  {% if page.total or page.has_filters %}{{ toolbar(page, 'Search sessions') }}{% endif %}
+  {% if page.items %}
+  <ul class="cn-claude-cards">
+    {% for s in page.items %}
+    <li class="cn-claude-card {{ 'is-running' if s.running else 'is-ended' }}" data-ai-session="{{ s.id }}">
+      {% if s.usage.transcript and s.usage.window %}{{ gauge(s.usage) }}{% endif %}
+      <div class="cn-claude-card-body">
+        <p class="cn-claude-card-title"><a href="{{ s.agent_url if unified else s.url }}">{{ s.title }}</a></p>
+        <p class="cn-claude-card-where">
+          {% if s.project %}<a class="cn-project-chip cn-color-{{ s.project.color }}" href="{{ url_for('projects.detail', slug=s.project.slug, tab='ai' if unified else 'codex') }}">{{ project_mark(s.project) }} {{ s.project.name }}</a>{% endif %}
+          {% if s.task and s.task.title != s.title %}<a href="{{ url_for('tasks.detail', task_id=s.task.id, tab='ai' if unified else 'codex') }}">{{ s.task.title }}</a>{% endif %}
+          <code>{{ s.cwd }}</code>
+        </p>
+        <p class="cn-claude-card-facts">
+          <span class="cn-claude-state">{{ 'Running' if s.running else 'Ended' }}</span>
+          {% if unified %}<span>{{ s.provider }}</span>{% endif %}
+          {{ metrics(s.usage) }}
+          <time datetime="{{ s.started }}">{{ s.started[:16] | replace('T', ' ') }} UTC</time>
+          {% if s.end_reason %}<span>{{ s.end_reason }}</span>{% endif %}
+        </p>
+      </div>
+      {% if s.running %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('agents.live', session=s.id) }}">Live activity</a>{% endif %}
+      {% if s.can_resume and not s.running %}{{ resume_form(s) }}{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% if page.total > page.per_page %}{{ pagination(page) }}{% endif %}
+  {% else %}
+  {{ empty_state(page, 'No AI sessions' if unified else 'No Codex sessions', 'Open a session from a project or task with a local folder.') }}
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{% macro outside_form(s, action, label) -%}
+<form method="post" action="{{ url_for('agents.outside_agent', action=action) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="provider" value="{{ s.kind }}">
+  <input type="hidden" name="pid" value="{{ s.pid }}">
+  <input type="hidden" name="started" value="{{ s.process_started }}">
+  {% if s.cli_session_id %}<input type="hidden" name="cli_session_id" value="{{ s.cli_session_id }}">{% endif %}
+  <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+  <button class="btn btn-sm {{ 'btn-outline-danger' if action == 'stop' else 'btn-outline-secondary' }}" type="submit">{{ label }}</button>
+</form>
+{%- endmacro %}
+
+{% macro external_sessions(sessions, running=False) -%}
+<ul class="cn-claude-cards">
+  {% for s in sessions %}
+  <li class="cn-claude-card {{ 'is-running' if running else 'is-ended' }}" data-ai-external="{{ s.key }}"
+      data-ai-can-view="{{ 'true' if s.can_view else 'false' }}" data-ai-can-stop="{{ 'true' if s.can_stop else 'false' }}"
+      data-ai-can-move="{{ 'true' if s.can_move else 'false' }}">
+    {% if s.usage.window %}{{ gauge(s.usage) }}{% endif %}
+    <div class="cn-claude-card-body">
+      <p class="cn-claude-card-title">{{ s.title }}</p>
+      <p class="cn-claude-card-where">
+        {% if s.project %}<a class="cn-project-chip cn-color-{{ s.project.color }}" href="{{ url_for('projects.detail', slug=s.project.slug, tab='ai') }}">{{ project_mark(s.project) }} {{ s.project.name }}</a>{% endif %}
+        <code>{{ s.cwd }}</code>
+      </p>
+      <p class="cn-claude-card-facts"><span>{{ s.provider }}</span>{% if s.host %}<span>{{ s.host }}</span>{% endif %} {{ metrics(s.usage) }}</p>
+      {% if running %}
+        {% set graph_key = ('pid-' ~ s.pid) if s.kind == 'claude' else ('outside-' ~ s.key) %}
+        <div class="cn-agent-card-actions">
+          <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('agents.live', session=graph_key) }}">Live activity</a>
+          {% if s.can_view %}{{ outside_form(s, 'view', 'Read transcript') }}{% endif %}
+          {% if s.can_move %}
+          <cn-confirm message="Move this conversation to Cairn?" detail="Cairn closes the original terminal, interrupts its current work, and resumes the saved conversation here." confirm-label="Move here">
+            {{ outside_form(s, 'move', 'Move to Cairn') }}
+          </cn-confirm>
+          {% endif %}
+          {% if s.can_stop %}
+          <cn-confirm message="Stop this session?" detail="Cairn closes its terminal and interrupts its current work." confirm-label="Stop session" danger>
+            {{ outside_form(s, 'stop', 'Stop') }}
+          </cn-confirm>
+          {% endif %}
+        </div>
+        {% if s.cli_session_id and s.kind != 'claude' and not s.can_move %}<p class="form-text mb-0">Close the conversation in its original terminal or editor to resume it here.</p>{% endif %}
+      {% endif %}
+    </div>
+    {% if s.can_resume %}{{ resume_form(s) }}{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{%- endmacro %}
+
+{% macro codex_list(page, target) -%}{{ session_list(page, target, False) }}{%- endmacro %}
+
+{% macro agent_launch(project=None, task=None, preset=None, label='Open AI session', menu=False) -%}
+<button type="button" class="{{ 'cn-menu-item' if menu else 'btn btn-primary' }}" {% if menu %}role="menuitem"{% endif %}
+    data-claude-launch {% if task %}data-task="{{ task.id }}" data-task-title="{{ task.title }}"{% elif project %}data-project="{{ project.id }}"{% endif %}
+    {% if preset %}data-preset="{{ preset }}"{% endif %}>
+  <i class="fa-solid fa-terminal" aria-hidden="true"></i><span>{{ label }}</span>
+</button>
+{%- endmacro %}
+
+{% macro agent_panel(page, project, task=None) -%}
+<section class="cn-panel cn-claude-panel" aria-labelledby="ai-title">
+  <header class="cn-home-head"><h2 id="ai-title">AI sessions</h2></header>
+  {% if project and project.local_path %}
+    {{ agent_launch(project=project, task=task) }}
+  {% elif project %}
+    <p><a href="{{ url_for('projects.edit', slug=project.slug) }}">Set the project's local folder</a> to launch an agent.</p>
+  {% else %}
+    <p>Add this task to a project with a local folder to launch an agent.</p>
+  {% endif %}
+  {{ session_list(page, ('task:' ~ task.id) if task else ('project:' ~ project.id)) }}
+</section>
+{%- endmacro %}
+
+{% macro codex_panel(page, project, task=None) -%}
+<section class="cn-panel cn-claude-panel" aria-labelledby="codex-title">
+  <header class="cn-home-head"><h2 id="codex-title">{{ 'Codex on this task' if task else 'Codex in ' ~ project.name }}</h2></header>
+  {% if project and project.local_path %}
+    {{ codex_start(task if task else project, 'Open Codex on this task' if task else 'Open Codex in this project', is_task=task is not none) }}
+  {% elif project %}
+    <p><a href="{{ url_for('projects.edit', slug=project.slug) }}">Set the project's local folder</a> to launch Codex.</p>
+  {% else %}
+    <p>Add this task to a project with a local folder to launch Codex.</p>
+  {% endif %}
+  {{ codex_list(page, ('task:' ~ task.id) if task else ('project:' ~ project.id)) }}
+</section>
+{%- endmacro %}

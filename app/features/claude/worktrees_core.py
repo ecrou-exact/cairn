@@ -161,7 +161,7 @@ def describe(row: Worktree) -> dict[str, Any]:
         "changes": 0,
         "commits": 0,
         "behind": 0,
-        "running": [{"id": str(s.id), "title": s.title} for s in _in_use(row.path)],
+        "running": [{"id": str(s.id), "title": s.title, "kind": s.kind} for s in _in_use(row.path)],
     }
     if told["here"]:
         try:
@@ -183,8 +183,10 @@ def remove(worktree_id: uuid.UUID) -> Worktree:
     row = db.session.get(Worktree, worktree_id)
     if row is None or row.is_deleted:
         raise WorktreeError("This worktree does not exist.")
-    if _in_use(row.path):
-        raise WorktreeError("A Claude is open in it: stop it first.")
+    running = _in_use(row.path)
+    if running:
+        name = {"claude": "Claude", "codex": "Codex"}.get(running[0].kind, "terminal")
+        raise WorktreeError(f"A {name} is open in it: stop it first.")
     path = Path(row.path)
     if path.is_dir():
         if not path.resolve().is_relative_to(_root()):

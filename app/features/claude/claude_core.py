@@ -5,16 +5,33 @@ outside Cairn (seen by their process)."""
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
 
+from app.core.agents import AGENTS
 from app.core.db_class.claude import ClaudeSession
 from app.core.db_class.planning import Project, Task
 from app.core.extensions import db
+from app.core.utils.listing import FilterSpec, ListPage, ListSpec, run_list
 from app.core.utils.settings import get_setting
-from app.features.claude import limits_core, main_core, terminal_core, transcript_core
+from app.features.claude import codex_history, limits_core, main_core, terminal_core, transcript_core
 from app.features.projects import place_core
+
+AGENT_SESSIONS = ListSpec(
+    sortable={"started": ClaudeSession.created_at, "status": ClaudeSession.status},
+    default_sort="started",
+    searchable=(ClaudeSession.title, ClaudeSession.cwd),
+    filters=(
+        FilterSpec("status", "Status", ClaudeSession.status, (("running", "Running"), ("ended", "Ended"))),
+        FilterSpec("provider", "Provider", ClaudeSession.kind, tuple(AGENTS.items())),
+    ),
+    views=("cards",),
+    tiebreak=ClaudeSession.id,
+)
 
 
 def _project_chip(project: Project) -> dict[str, str]:
@@ -28,17 +45,18 @@ def _project_chip(project: Project) -> dict[str, str]:
     }
 
 
-def describe(session: ClaudeSession) -> dict[str, Any]:
+def describe(session: ClaudeSession, active: list[codex_history.Writer] | None = None) -> dict[str, Any]:
     project = db.session.get(Project, session.project_id) if session.project_id else None
     task = db.session.get(Task, session.task_id) if session.task_id else None
-    usage = (
-        transcript_core.session_usage(session.cwd, str(session.cli_session_id))
-        if session.kind == "claude"
-        else transcript_core.Usage()
-    )
+    native = terminal_core.native_thread(session, active)
+    if session.kind == "claude":
+        usage = transcript_core.session_usage(session.cwd, str(session.cli_session_id))
+    else:
+        usage = codex_history.usage(native) if native else transcript_core.Usage()
     from app.features.instances import instances_core  # instances build on this module
 
     running = terminal_core.is_running(session.id)
+    section = {"codex": "codex", "ollama": "agents"}.get(session.kind, "claude")
     return {
         "id": str(session.id),
         "kind": session.kind,
@@ -46,12 +64,17 @@ def describe(session: ClaudeSession) -> dict[str, Any]:
         "ports": instances_core.listening_ports(session.pid)
         if running and session.kind == "instance"
         else [],
-        "url": f"/claude/sessions/{session.id}",
+        "url": f"/{section}/sessions/{session.id}",
+        "provider": AGENTS.get(session.kind),
+        "agent_url": f"/agents/sessions/{session.id}" if session.kind in AGENTS else None,
         "title": usage.title or session.title,
         "label": session.title,
         "main": main_core.is_main(session),
         "cwd": session.cwd,
-        "cli_session_id": str(session.cli_session_id),
+        "cli_session_id": str(native.id)
+        if native
+        else (str(session.cli_session_id) if session.kind not in codex_history.CODEX_KINDS else None),
+        "can_resume": native.path.is_file() if native else session.kind == "claude" and usage.transcript,
         "status": session.status,
         "running": running,
         "started": session.created_at.isoformat(),
@@ -63,6 +86,32 @@ def describe(session: ClaudeSession) -> dict[str, Any]:
         "usage": usage.as_dict(),
         "log": terminal_core.preview(session.id) if running and session.kind == "instance" else [],
     }
+
+
+def agent_sessions(
+    args: Mapping[str, Any],
+    *,
+    project_id: uuid.UUID | None = None,
+    task_id: uuid.UUID | None = None,
+    kind: str | None = None,
+) -> ListPage:
+    query = terminal_core.session_query(kind=kind, project_id=project_id, task_id=task_id)
+    for row in list(db.session.scalars(query.where(ClaudeSession.status == "running"))):
+        terminal_core.reconcile_session(row)
+    page = run_list(AGENT_SESSIONS, query, args)
+    active = (
+        codex_history.writers()
+        if any(row.kind in codex_history.CODEX_KINDS and row.status == "running" for row in page.items)
+        else None
+    )
+    page.items = [describe(row, active) for row in page.items]
+    if project_id or task_id:
+        page.extra["tab"] = "codex" if kind == "codex" else "ai"
+    return page
+
+
+def codex_sessions(args: Mapping[str, Any], **scope: Any) -> ListPage:
+    return agent_sessions(args, kind="codex", **scope)
 
 
 def ended_log(session: ClaudeSession) -> str:
@@ -82,6 +131,94 @@ def outside() -> list[dict[str, Any]]:
         project = place_core.project_for(session["cwd"])
         session["project"] = _project_chip(project) if project else None
     return sessions
+
+
+def _native_card(
+    thread: codex_history.Thread | None, writer: codex_history.Writer | None = None, *, can_stop: bool = False
+) -> dict[str, Any]:
+    kind = thread.kind if thread else writer.kind
+    cwd = thread.cwd if thread else writer.cwd
+    project = place_core.project_for(cwd)
+    started = (thread.created if thread else writer.started) or 0
+    usage = codex_history.usage(thread) if thread else transcript_core.Usage(model=writer.model)
+    saved = bool(thread and usage.transcript)
+    return {
+        "key": str(thread.id) if thread else f"pid-{writer.pid}",
+        "kind": kind,
+        "provider": AGENTS[kind],
+        "cwd": cwd,
+        "title": usage.title or (project.name if project else Path(cwd).name or AGENTS[kind]),
+        "project": _project_chip(project) if project else None,
+        "usage": usage.as_dict(),
+        "running": writer is not None,
+        "started": datetime.fromtimestamp(started, UTC).isoformat(),
+        "host": codex_history.location(writer) if writer else None,
+        "pid": writer.pid if writer else None,
+        "process_started": writer.started if writer else None,
+        "dedicated": bool(writer and writer.dedicated),
+        "cli_session_id": str(thread.id) if thread else None,
+        "can_resume": saved and writer is None,
+        "can_view": saved and writer is not None,
+        "can_stop": can_stop,
+        "can_move": saved and can_stop,
+    }
+
+
+def native_outside(writers: list[codex_history.Writer]) -> list[dict[str, Any]]:
+    writers_outside = terminal_core.outside_writers(writers)
+    available = codex_history.threads({key for writer in writers_outside for key in writer.conversations})
+    external = []
+    seen = set()
+    for writer in writers_outside:
+        can_stop = codex_history.can_stop(writer, writers)
+        for key in writer.conversations - seen:
+            thread = available.get(key)
+            if thread and thread.source in codex_history.INTERACTIVE:
+                external.append(_native_card(thread, writer, can_stop=can_stop))
+                seen.add(key)
+        if not writer.conversations:
+            external.append(_native_card(None, writer, can_stop=can_stop))
+    return external
+
+
+def agent_activity() -> dict[str, Any]:
+    """Live sessions outside Cairn and recent, untracked Codex conversations."""
+    writes = codex_history.writers()
+    tracked = set(
+        db.session.scalars(
+            select(ClaudeSession.cli_session_id).where(ClaudeSession.kind.in_(codex_history.CODEX_KINDS))
+        )
+    )
+    live_ids = {key for writer in writes for key in writer.conversations}
+    recent = codex_history.threads(limit=50)
+    external = native_outside(writes)
+    for session in outside():
+        external.append(
+            {
+                **session,
+                "key": f"claude-{session['pid']}",
+                "kind": "claude",
+                "provider": AGENTS["claude"],
+                "title": session["usage"]["title"] or Path(session["cwd"]).name,
+                "running": True,
+                "can_resume": False,
+            }
+        )
+    untracked = [thread for key, thread in recent.items() if key not in live_ids | tracked]
+    limits = next(
+        (
+            found.rate_limits
+            for thread in recent.values()
+            if thread.kind == "codex" and (found := codex_history.usage(thread)).rate_limits
+        ),
+        [],
+    )
+    return {
+        "outside": external,
+        "saved": [_native_card(thread) for thread in untracked[:25]],
+        "codex_limits": limits,
+        "claude_limits": limits_core.limits(),
+    }
 
 
 def overview(*, project_id: uuid.UUID | None = None, task_id: uuid.UUID | None = None) -> dict[str, Any]:
@@ -120,6 +257,9 @@ def targets() -> dict[str, Any]:
     )
     return {
         "limits": limits_core.limits(),
+        "providers": [{"id": key, "name": name} for key, name in AGENTS.items()],
+        "default_provider": get_setting("agents.default_provider"),
+        "ollama_model": get_setting("agents.ollama_model"),
         "worktrees": bool(get_setting("claude.worktrees")),
         "presets": [{"key": key, **info} for key, info in terminal_core.PRESET_INFO.items()],
         "projects": [
@@ -139,7 +279,7 @@ def targets() -> dict[str, Any]:
 # -- clean up (D-092) -----------------------------------------------------------------------------
 
 
-def clear_ended() -> int:
+def clear_ended(kinds: tuple[str, ...] = ("claude", "log")) -> int:
     """Take the ended Claude sessions and log terminals off Cairn's pages, in one undoable step.
     Their conversations stay on the machine: Claude Code keeps them, `claude --resume` finds them."""
     from app.core.db_class.base import utcnow
@@ -150,7 +290,7 @@ def clear_ended() -> int:
         db.session.scalars(
             select(ClaudeSession).where(
                 ClaudeSession.deleted_at.is_(None),
-                ClaudeSession.kind.in_(("claude", "log")),
+                ClaudeSession.kind.in_(kinds),
                 ClaudeSession.status == "ended",
             )
         )

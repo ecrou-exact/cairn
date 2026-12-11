@@ -43,22 +43,22 @@ class CnClaudeDock extends HTMLElement {
     if (this.#panel) return;
     this.#panel = el('aside', 'cn-dock');
     this.#panel.id = 'claude-dock';
-    this.#panel.setAttribute('aria-label', 'Cairn’s Claude');
+    this.#panel.setAttribute('aria-label', 'Cairn assistant');
     const head = el('header', 'cn-dock-head');
     const full = el('a', 'cn-icon-button');
     full.href = this.getAttribute('page');
-    full.title = 'Every Claude';
+    full.title = 'AI sessions';
     const icon = el('i', 'fa-solid fa-table-cells-large');
     icon.setAttribute('aria-hidden', 'true');
     full.append(icon, el('span', 'visually-hidden', full.title));
     this.#relaunch = iconButton('fa-rotate', 'Relaunch (its conversation goes on)', () => this.#act('restart'));
     this.#stop = iconButton('fa-stop', 'Stop it', () => this.#act('stop'));
     head.append(
-      el('strong', '', 'Cairn’s Claude'),
+      el('strong', '', 'Cairn assistant'),
       full,
       this.#relaunch,
       this.#stop,
-      iconButton('fa-chevron-right', 'Fold (Claude goes on), Alt+J', () => this.toggle(false)),
+      iconButton('fa-chevron-right', 'Fold (session continues), Alt+J', () => this.toggle(false)),
     );
     this.#note = el('p', 'cn-dock-note');
     this.#note.setAttribute('role', 'status');
@@ -67,11 +67,11 @@ class CnClaudeDock extends HTMLElement {
     this.#panel.append(head, this.#note, this.#body);
     this.#tab = el('button', 'cn-dock-tab');
     this.#tab.type = 'button';
-    this.#tab.title = 'Cairn’s Claude (Alt+J)';
+    this.#tab.title = 'Cairn assistant (Alt+J)';
     this.#tab.setAttribute('aria-controls', 'claude-dock');
-    const mark = el('i', 'fa-solid fa-claude');
+    const mark = el('i', 'fa-solid fa-terminal');
     mark.setAttribute('aria-hidden', 'true');
-    this.#tab.append(mark, el('span', '', 'Claude'));
+    this.#tab.append(mark, el('span', '', 'AI'));
     this.#tab.addEventListener('click', () => this.toggle(true));
     this.append(this.#panel, this.#tab);
 
@@ -86,7 +86,7 @@ class CnClaudeDock extends HTMLElement {
       if (event.data === 'cn-dock-toggle') this.toggle();
       else if (event.data === 'cn-dock-ended') this.#load();
     });
-    subscribe('claude.changed', () => { if (this.#isOpen) this.#load(); });
+    subscribe('agents.changed', () => { if (this.#isOpen) this.#load(); });
     subscribe('changeset.changed', (event) => this.#proposed(event));
     const here = () => { if (!document.hidden) this.#tellPage(); };
     document.addEventListener('visibilitychange', here);
@@ -146,7 +146,7 @@ class CnClaudeDock extends HTMLElement {
       this.#say();
       return;
     }
-    const link = el('a', '', `Claude proposes: ${event.title || 'changes'} — review`);
+    const link = el('a', '', `Proposed changes: ${event.title || 'changes'} — review`);
     link.href = `/changesets/${event.id}`;
     this.#note.replaceChildren(link);
     this.#note.hidden = false;
@@ -164,12 +164,12 @@ class CnClaudeDock extends HTMLElement {
       const open = el('button', 'btn btn-primary', 'Open it');
       open.type = 'button';
       open.addEventListener('click', () => this.#act('open'));
-      empty.append(el('p', '', 'Cairn’s Claude is closed.'), open);
+      empty.append(el('p', '', 'Cairn assistant is closed.'), open);
       this.#body.replaceChildren(empty);
       return;
     }
     const frame = el('iframe', 'cn-dock-frame');
-    frame.title = 'Cairn’s Claude, terminal';
+    frame.title = 'Cairn assistant, terminal';
     frame.src = `/claude/sessions/${id}/panel`;
     this.#body.replaceChildren(frame);
   }

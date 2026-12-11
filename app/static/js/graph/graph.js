@@ -88,7 +88,8 @@ function card(node) {
   if (d.claude) {
     box.classList.add('has-claude', `is-claude-${d.claude.state}`);
     const line = el('div', 'cn-gcard-claude');
-    line.append(icon('fa-solid fa-claude'), el('span', 'cn-gcard-next', d.claude.now || (d.claude.state === 'working' ? 'Claude is working' : 'Claude waits for you')));
+    const state = { working: 'Agent is working', waiting: 'Agent waits for you', running: 'Agent session running' };
+    line.append(icon('fa-solid fa-terminal'), el('span', 'cn-gcard-next', d.claude.now || state[d.claude.state]));
     box.append(line);
   }
   if (d.children) {
@@ -155,7 +156,7 @@ function mount(stage) {
     head.append(projectChip(d, d.project || 'No project'), el('span', `cn-status cn-status-${d.statusKind}`, d.statusLabel));
     const facts = el('p', 'cn-gpeek-facts');
     facts.textContent = [d.typeLabel, d.priority, d.dueText && `due ${d.dueText}`, d.children && `${d.childrenDone}/${d.children} subtasks`].filter(Boolean).join(' · ');
-    const hint = el('p', 'cn-gpeek-hint', d.claude && !d.drill ? 'Double-click to see what Claude does' : d.drill ? 'Double-click to open its subtasks' : 'Double-click to open the task');
+    const hint = el('p', 'cn-gpeek-hint', d.claude && !d.drill ? 'Double-click to open live activity' : d.drill ? 'Double-click to open its subtasks' : 'Double-click to open the task');
     peek.replaceChildren(head, el('p', 'cn-gpeek-title', d.label), facts, hint);
     peek.hidden = false;
     movePeek(event);
@@ -335,16 +336,17 @@ function mount(stage) {
     const editing = editTools(d, id);
     if (d.claude) {
       const box = el('div', 'cn-gpanel-links');
-      const say = d.claude.now || (d.claude.state === 'working' ? 'Working' : 'Waiting for you');
+      const state = { working: 'Working', waiting: 'Waiting for you', running: 'Session running' };
+      const say = d.claude.now || state[d.claude.state];
       const where = d.claude.task === id ? say : `${say} (on “${d.claude.title}”)`;
       const row = el('div', 'cn-gpanel-actions');
       const inside = el('a', 'btn btn-primary');
       inside.href = d.claude.graph;
-      inside.append(icon('fa-solid fa-diagram-project'), document.createTextNode(' What Claude does'));
+      inside.append(icon('fa-solid fa-diagram-project'), document.createTextNode(' Live activity'));
       const terminal = el('a', 'btn btn-outline-secondary', 'Its terminal');
       terminal.href = d.claude.terminal;
       row.append(inside, terminal);
-      box.append(el('h3', '', 'Claude'), el('p', 'cn-gpanel-note', where), row);
+      box.append(el('h3', '', 'AI activity'), el('p', 'cn-gpanel-note', where), row);
       links.prepend(box);
     }
 
@@ -499,7 +501,7 @@ function mount(stage) {
     item('fa-arrow-up-right-from-square', 'Open the task', () => window.location.assign(d.url));
     if (d.drill && !d.isRoot) item('fa-layer-group', `Open its ${d.children} subtasks`, () => window.location.assign(d.drill));
     item('fa-link', 'Link from here…', () => { setLinking(true); pickForLink(node); });
-    item('fa-claude', 'Claude on this task…', () => document.querySelector('cn-claude-launch')?.open({ task: node.id, taskTitle: d.label, preset: 'task' }));
+    item('fa-terminal', 'Open AI on this task…', () => document.querySelector('cn-claude-launch')?.open({ task: node.id, taskTitle: d.label, preset: 'task' }));
     item('fa-circle-info', 'Details', () => showPanel(d, node.id));
     const moves = (d.next || []).map((status) => item('fa-circle', `Move to ${status.label}`, async () => {
       try {
@@ -1011,6 +1013,7 @@ function mount(stage) {
   subscribe('task.changed', later);
   subscribe('project.changed', later);
   subscribe('claude.changed', later);
+  subscribe('agents.changed', later);
   setInterval(() => { // a transcript sends no event
     if (graph && !document.hidden && !linking) lookAtWork().then((changed) => { if (changed) later(); }).catch(() => {});
   }, 4000);

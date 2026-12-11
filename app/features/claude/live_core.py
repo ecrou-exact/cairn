@@ -1,4 +1,4 @@
-"""What every Claude Code is doing right now, as a graph (D-059).
+"""What each coding agent is doing right now, as a graph (D-059, D-113).
 
 Only facts read from the machine: the conversation's transcript (tool calls without a result
 yet, background tasks without an end, the files, skills and servers used since the last
@@ -14,16 +14,19 @@ from __future__ import annotations
 import json
 import re
 import time
-from dataclasses import dataclass, field
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import psutil
 
+from app.core.agents import AGENTS
+from app.core.db_class.claude import ClaudeSession
 from app.core.db_class.planning import Task
 from app.core.extensions import db
-from app.features.claude import claude_core, terminal_core, transcript_core
+from app.features.claude import claude_core, codex_activity, codex_history, terminal_core, transcript_core
+from app.features.claude.codex_activity import Call, Conversation
 from app.features.claude.transcript_core import describe_tool
 
 CARD_W, COL_GAP = 224, 176  # the cards of the plan's graph (graph_core), further apart
@@ -78,27 +81,6 @@ ORDER = (
     "web",
     "server",
 )
-
-
-@dataclass
-class Call:
-    id: str
-    name: str
-    input: dict
-    at: str
-    label: str
-    icon: str
-    done: bool = False
-    failed: bool = False
-
-
-@dataclass
-class Conversation:
-    prompt: str = ""
-    prompt_at: str = ""
-    calls: list[Call] = field(default_factory=list)  # since the last request
-    background: dict[str, Call] = field(default_factory=dict)  # started, no end seen
-    ids: set[str] = field(default_factory=set)  # every call seen, to tell whose an agent is
 
 
 def _request(entry: dict) -> str:
@@ -290,15 +272,15 @@ def _processes(pid: int) -> list[dict[str, Any]]:
 
 
 def _running() -> list[dict[str, Any]]:
-    """Every Claude Code running on this machine, in Cairn or not."""
+    """Active agent sessions in Cairn and in other local clients."""
     found = []
-    for row in terminal_core.sessions():
-        if not terminal_core.is_running(row.id):
-            continue
-        facts = claude_core.describe(row)
+    writers = codex_history.writers()
+    for row in _running_rows():
+        facts = claude_core.describe(row, writers)
         found.append(
             {
                 "key": str(row.id),
+                "provider": row.kind,
                 "pid": row.pid,
                 "cwd": row.cwd,
                 "conversation": facts["cli_session_id"],
@@ -307,14 +289,16 @@ def _running() -> list[dict[str, Any]]:
                 "project": facts["project"],
                 "usage": facts["usage"],
                 "started": row.created_at.timestamp(),
-                "open": facts["url"],
+                "open": facts["agent_url"],
                 "task": facts["task"],
+                "processes": True,
             }
         )
     for facts in claude_core.outside():
         found.append(
             {
                 "key": f"pid-{facts['pid']}",
+                "provider": "claude",
                 "pid": facts["pid"],
                 "cwd": facts["cwd"],
                 "conversation": facts["cli_session_id"],
@@ -327,7 +311,31 @@ def _running() -> list[dict[str, Any]]:
                 "task": None,
             }
         )
+    for facts in claude_core.native_outside(writers):
+        found.append(
+            {
+                "key": f"outside-{facts['key']}",
+                "provider": facts["kind"],
+                "pid": facts["pid"],
+                "cwd": facts["cwd"],
+                "conversation": facts["cli_session_id"],
+                "title": facts["title"],
+                "where": f"in {facts['host']}",
+                "project": facts["project"],
+                "usage": facts["usage"],
+                "started": facts["process_started"],
+                "open": None,
+                "task": None,
+                "processes": facts["dedicated"],
+                "outside": True,
+            }
+        )
     return found
+
+
+def _running_rows() -> list[ClaudeSession]:
+    query = terminal_core.session_query(kind=None).where(ClaudeSession.status == "running")
+    return [row for row in db.session.scalars(query) if terminal_core.is_running(row.id)]
 
 
 class _Builder:
@@ -357,8 +365,14 @@ def _items(calls: list[Call]) -> list[dict[str, Any]]:
     ]
 
 
-def _state(session: dict[str, Any]) -> str:
+def _state(session: dict[str, Any], talk: Conversation | None = None) -> str:
     """working / waiting, from Claude Code's registry, or from the transcript's last change."""
+    if session.get("provider", "claude") != "claude":
+        return (
+            talk.state
+            if talk and (talk.state != "working" or talk.turn_at >= session["started"] - 2)
+            else "running"
+        )
     status = transcript_core.registered_status(session["pid"])
     if status is not None:
         return "working" if status == "busy" else "waiting"
@@ -366,35 +380,53 @@ def _state(session: dict[str, Any]) -> str:
     return "working" if moved and time.time() - moved < WORKING else "waiting"
 
 
-def _session(build: _Builder, session: dict[str, Any], full: bool) -> None:
-    key, cwd, state = session["key"], session["cwd"], _state(session)
+def _native_conversations(sessions: list[dict[str, Any]]) -> dict[str, codex_history.Thread]:
+    keys = {
+        uuid.UUID(item["conversation"])
+        for item in sessions
+        if item.get("provider") in codex_history.CODEX_KINDS and item["conversation"]
+    }
+    return {str(key): thread for key, thread in codex_history.threads(keys).items()}
+
+
+def _session(
+    build: _Builder, session: dict[str, Any], full: bool, native: codex_history.Thread | None = None
+) -> None:
+    key, cwd = session["key"], session["cwd"]
     talk, transcript = Conversation(), None
-    if session["conversation"]:
+    provider = session.get("provider", "claude")
+    if provider in codex_history.CODEX_KINDS and native is not None:
+        talk = codex_activity.conversation(native.path, cwd)
+    elif provider == "claude" and session["conversation"]:
         transcript = transcript_core.transcript_path(cwd, session["conversation"])
         talk = _conversation(transcript, cwd)
+    state = _state(session, talk)
     working, usage = state == "working", session["usage"]
+    now = usage["now"] or (talk.calls[-1].label if talk.calls else "")
     build.add(
         key,
         None,
         "session",
         session["title"],
-        "fa-claude",
-        live=working,
+        "fa-claude" if provider == "claude" else "fa-terminal",
+        live=working or state == "running",
         state=state,
         cwd=cwd,
         where=session["where"],
         pid=session["pid"],
         project=session["project"],
         model=usage["model"].replace("claude-", ""),
-        context=usage["percent"],
-        now=usage["now"] if working else "",
+        context=usage["percent"] if usage["window"] else None,
+        now=now if working else "",
+        provider=AGENTS[provider],
         prompt=talk.prompt[:400],
         prompt_at=talk.prompt_at,
         calls=len(talk.calls),
         items=_items(talk.calls),
         url=session["open"],
         task=session["task"],
-        drill=None if full else f"/claude/live?session={key}",
+        drill=None if full else f"/agents/live?session={key}",
+        dashboard="/agents#outside-title" if session.get("outside") else None,
     )
 
     def running(owner: str, calls: list[Call], alive: bool) -> None:
@@ -442,6 +474,27 @@ def _session(build: _Builder, session: dict[str, Any], full: bool) -> None:
             items=_items(calls),
         )
         running(node, calls, agent["working"])
+    child_sessions = codex_history.threads(set(talk.agents)) if talk.agents else {}
+    for agent_id, (label, model, active) in talk.agents.items():
+        if active is False and not full:
+            continue
+        child = child_sessions.get(agent_id)
+        steps = codex_activity.conversation(child.path, child.cwd).calls if child else []
+        node = f"{key}/a/{agent_id}"
+        build.add(
+            node,
+            key,
+            "agent",
+            label,
+            "fa-users",
+            live=active is True,
+            agent="Subagent",
+            state="running" if active else "finished" if active is False else "recorded",
+            model=model or (child.model if child else ""),
+            calls=len(steps),
+            items=_items(steps),
+        )
+        running(node, steps, active is True)
     running(key, talk.calls, working)
     for task_id, call in talk.background.items():
         if transcript_core.epoch(call.at) < session["started"] - 5:
@@ -456,7 +509,7 @@ def _session(build: _Builder, session: dict[str, Any], full: bool) -> None:
             state="in the background",
             since=call.at,
         )
-    for process in _processes(session["pid"]) if session["pid"] else []:
+    for process in _processes(session["pid"]) if session["pid"] and session.get("processes", True) else []:
         if process["server"] and not full:
             continue
         build.add(
@@ -552,9 +605,10 @@ def graph(session: str | None = None) -> dict[str, Any]:
     sessions = _running()
     if session is not None:
         sessions = [s for s in sessions if s["key"] == session]
+    native = _native_conversations(sessions)
     build = _Builder()
     for found in sessions:
-        _session(build, found, full=session is not None)
+        _session(build, found, full=session is not None, native=native.get(found["conversation"]))
     layout(build.nodes)
     return {
         "nodes": build.nodes,
@@ -569,9 +623,9 @@ def at_work() -> list[dict[str, Any]]:
     """The tasks a running session is on, for the plan's graph: each with the tasks that hold it
     (a case is lit for its subtasks), whether Claude works now, and on what."""
     found = []
-    for row in terminal_core.sessions():
-        if row.task_id is None or not terminal_core.is_running(row.id):
-            continue
+    rows = [row for row in _running_rows() if row.task_id is not None]
+    writers = codex_history.writers() if any(row.kind in codex_history.CODEX_KINDS for row in rows) else []
+    for row in rows:
         task = db.session.get(Task, row.task_id)
         if task is None or task.is_deleted:
             continue
@@ -580,8 +634,19 @@ def at_work() -> list[dict[str, Any]]:
             holders.append(str(parent))
             above = db.session.get(Task, parent)
             parent = above.parent_id if above is not None else None
-        usage = transcript_core.session_usage(row.cwd, str(row.cli_session_id))
-        state = _state({"pid": row.pid, "usage": usage.as_dict()})
+        facts = claude_core.describe(row, writers)
+        usage = facts["usage"]
+        native = (
+            codex_history.threads({row.cli_session_id}).get(row.cli_session_id)
+            if row.kind in codex_history.CODEX_KINDS and facts["cli_session_id"]
+            else None
+        )
+        talk = codex_activity.conversation(native.path, row.cwd) if native else None
+        state = _state(
+            {"pid": row.pid, "usage": usage, "provider": row.kind, "started": row.created_at.timestamp()},
+            talk,
+        )
+        now = usage["now"] or (talk.calls[-1].label if talk and talk.calls else "")
         found.append(
             {
                 "session": str(row.id),
@@ -589,9 +654,9 @@ def at_work() -> list[dict[str, Any]]:
                 "title": task.title,
                 "holders": holders,
                 "state": state,
-                "now": usage.now if state == "working" else "",
-                "graph": f"/claude/live?session={row.id}",
-                "terminal": f"/claude/sessions/{row.id}",
+                "now": now if state == "working" else "",
+                "graph": f"/agents/live?session={row.id}",
+                "terminal": facts["agent_url"],
             }
         )
     return found
