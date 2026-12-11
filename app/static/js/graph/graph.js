@@ -156,7 +156,7 @@ function mount(stage) {
     head.append(projectChip(d, d.project || 'No project'), el('span', `cn-status cn-status-${d.statusKind}`, d.statusLabel));
     const facts = el('p', 'cn-gpeek-facts');
     facts.textContent = [d.typeLabel, d.priority, d.dueText && `due ${d.dueText}`, d.children && `${d.childrenDone}/${d.children} subtasks`].filter(Boolean).join(' · ');
-    const hint = el('p', 'cn-gpeek-hint', d.claude && !d.drill ? 'Double-click to see what Claude does' : d.drill ? 'Double-click to open its subtasks' : 'Double-click to open the task');
+    const hint = el('p', 'cn-gpeek-hint', d.claude && !d.drill ? 'Double-click to open live activity' : d.drill ? 'Double-click to open its subtasks' : 'Double-click to open the task');
     peek.replaceChildren(head, el('p', 'cn-gpeek-title', d.label), facts, hint);
     peek.hidden = false;
     movePeek(event);
@@ -336,16 +336,17 @@ function mount(stage) {
     const editing = editTools(d, id);
     if (d.claude) {
       const box = el('div', 'cn-gpanel-links');
-      const say = d.claude.now || (d.claude.state === 'working' ? 'Working' : 'Waiting for you');
+      const state = { working: 'Working', waiting: 'Waiting for you', running: 'Session running' };
+      const say = d.claude.now || state[d.claude.state];
       const where = d.claude.task === id ? say : `${say} (on “${d.claude.title}”)`;
       const row = el('div', 'cn-gpanel-actions');
       const inside = el('a', 'btn btn-primary');
       inside.href = d.claude.graph;
-      inside.append(icon('fa-solid fa-diagram-project'), document.createTextNode(' What Claude does'));
+      inside.append(icon('fa-solid fa-diagram-project'), document.createTextNode(' Live activity'));
       const terminal = el('a', 'btn btn-outline-secondary', 'Its terminal');
       terminal.href = d.claude.terminal;
       row.append(inside, terminal);
-      box.append(el('h3', '', 'Claude'), el('p', 'cn-gpanel-note', where), row);
+      box.append(el('h3', '', 'AI activity'), el('p', 'cn-gpanel-note', where), row);
       links.prepend(box);
     }
 

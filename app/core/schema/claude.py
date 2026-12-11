@@ -94,6 +94,12 @@ class OutsideStop(Strict):
     started: float
 
 
+class OutsideAgent(OutsideStop):
+    started: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    provider: Literal["codex", "ollama"]
+    cli_session_id: uuid.UUID | None = None
+
+
 class TerminalInput(Strict):
     """Keys typed in the terminal, exactly as the terminal encodes them: Enter, Space and Tab
     are whitespace, so nothing is stripped here."""

@@ -27,6 +27,7 @@ from app.core.agents import AGENTS
 from app.core.schema.claude import (
     AgentResume,
     CodexStart,
+    OutsideAgent,
     OutsideStop,
     ResumeStart,
     SessionLink,
@@ -177,9 +178,10 @@ def tools():
     return render_template("claude/tools.html", overview=tools_core.overview(q, kind), q=q, kind=kind)
 
 
+@agents.get("/agents/live", endpoint="live")
 @claude.get("/claude/live")
 def live():
-    """What every Claude is doing, as a graph (D-059); `session`: one of them, in full."""
+    """Live activity of local agents (D-059, D-113)."""
     key = request.args.get("session", "")[:64]
     try:
         shown = claude_core.describe(terminal_core.get(uuid.UUID(key)))
@@ -398,3 +400,20 @@ def stop_outside():
     except terminal_core.TerminalError as exc:
         flash(str(exc), "danger")
     return redirect(url_for("claude.index"))
+
+
+@agents.post("/agents/outside/<any(view,stop,move):action>")
+def outside_agent(action: str):
+    values = {key: request.form.get(key) for key in ("pid", "started", "provider", "cli_session_id")}
+    values["cli_session_id"] = values["cli_session_id"] or None
+    try:
+        session = terminal_core.outside_agent_action(validate(OutsideAgent, values), action)
+    except FormErrors as exc:
+        flash(" ".join(exc.errors.values()), "danger")
+    except terminal_core.TerminalError as exc:
+        flash(str(exc), "danger")
+    else:
+        if session is not None:
+            endpoint = "claude.session" if session.kind == "log" else "agents.session"
+            return redirect(url_for(endpoint, session_id=session.id))
+    return redirect(local_path(request.form.get("next")) or url_for("agents.index"))

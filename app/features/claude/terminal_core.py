@@ -39,6 +39,7 @@ from app.core.schema.claude import (
     AgentResume,
     CodexStart,
     NewProjectStart,
+    OutsideAgent,
     OutsideStop,
     ResumeStart,
     SessionLink,
@@ -700,22 +701,117 @@ def view_outside(data: OutsideStop) -> ClaudeSession:
     path = transcript_core.transcript_path(found["cwd"], conversation) if conversation else None
     if path is None or not path.is_file():
         raise TerminalError("Nothing was said in this conversation yet.")
-    for row in sessions(kind="log"):
-        if row.cli_session_id == uuid.UUID(conversation) and is_running(row.id):
+    return _view_conversation(
+        path, Path(found["cwd"]), uuid.UUID(conversation), data.pid, "claude", found["usage"]["title"]
+    )
+
+
+def _view_conversation(
+    path: Path, folder: Path, key: uuid.UUID, pid: int, provider: str, title: str
+) -> ClaudeSession:
+    for row in db.session.scalars(session_query(kind="log").where(ClaudeSession.cli_session_id == key)):
+        if is_running(row.id):
             return row
+    argv = [sys.executable, str(Path(conversation_view.__file__).resolve()), str(path)]
+    if provider in codex_history.CODEX_KINDS:
+        argv.append("codex")
     return open_session(
         kind="log",
-        folder=Path(found["cwd"]),
-        title=f"Claude · {found['usage']['title'] or Path(found['cwd']).name}",
-        build=lambda session: (
-            [sys.executable, str(Path(conversation_view.__file__).resolve()), str(path)],
-            (),
-        ),
+        folder=folder,
+        title=f"{AGENTS[provider]} · {title or folder.name}",
+        build=lambda session: (argv, ()),
         env=_environment(),
-        project=place_core.project_for(found["cwd"]),
-        cli_session_id=uuid.UUID(conversation),
-        meta={"conversation": conversation, "pid": data.pid},
+        project=place_core.project_for(str(folder)),
+        cli_session_id=key,
+        meta={"conversation": str(key), "pid": pid, "provider": provider},
     )
+
+
+def outside_writers(active: list[codex_history.Writer]) -> list[codex_history.Writer]:
+    """Exclude Cairn terminals and their native CLI child processes."""
+    with _lock:
+        terminals = [
+            (t.pty.pid, t.started) for t in _terminals.values() if t.kind in codex_history.CODEX_KINDS
+        ]
+    known = running_pids()
+    for pid, started in terminals:
+        known.update(codex_history.process_ids(pid, started))
+    return [writer for writer in active if writer.pid not in known]
+
+
+def _outside_agent(
+    data: OutsideAgent, active: list[codex_history.Writer]
+) -> tuple[codex_history.Writer, codex_history.Thread | None]:
+    key = data.cli_session_id
+    thread = codex_history.threads({key}).get(key) if key else None
+    if key and (
+        thread is None or thread.kind != data.provider or thread.source not in codex_history.INTERACTIVE
+    ):
+        raise TerminalError("This conversation is unavailable.")
+    for writer in outside_writers(active):
+        if writer.pid != data.pid or abs(writer.started - data.started) > 0.001:
+            continue
+        if key in writer.conversations or (
+            key is None and not writer.conversations and writer.kind == data.provider
+        ):
+            return writer, thread
+    raise TerminalError("This session is no longer open outside Cairn.")
+
+
+def view_agent_outside(data: OutsideAgent) -> ClaudeSession:
+    writer, thread = _outside_agent(data, codex_history.writers())
+    if thread is None or not thread.path.is_file():
+        raise TerminalError("There is no saved transcript for this session.")
+    return _view_conversation(thread.path, Path(thread.cwd), thread.id, writer.pid, thread.kind, thread.title)
+
+
+def _close_outside_agent(data: OutsideAgent, active: list[codex_history.Writer], action: str) -> None:
+    writer, _ = _outside_agent(data, active)
+    if not codex_history.can_stop(writer, active):
+        raise TerminalError("Close this session in its original terminal or editor.")
+    try:
+        process = psutil.Process(writer.pid)
+        if abs(process.create_time() - writer.started) > 0.001:
+            raise TerminalError("This session is no longer open outside Cairn.")
+        if data.cli_session_id and codex_history.open_threads(writer.pid, writer.started) != {
+            data.cli_session_id
+        }:
+            raise TerminalError(
+                "The terminal no longer holds just this conversation. Close it in its original client."
+            )
+        process.terminate()
+        process.wait(timeout=CLOSE_WAIT)
+    except psutil.NoSuchProcess:
+        pass  # it closed during the action
+    except (OSError, psutil.AccessDenied, psutil.TimeoutExpired) as exc:
+        raise TerminalError(
+            "The terminal could not be closed. Close it in its original terminal or editor."
+        ) from exc
+    with batch():
+        log_action(
+            f"{data.provider}_session.{action}",
+            target_type="claude_session",
+            meta={
+                "cli_session_id": str(data.cli_session_id) if data.cli_session_id else None,
+                "pid": data.pid,
+            },
+        )
+        publish("agents.changed", {"id": str(data.cli_session_id or data.pid), "status": "ended"})
+
+
+def stop_agent_outside(data: OutsideAgent) -> None:
+    with _resume_lock:
+        _close_outside_agent(data, codex_history.writers(), "stop_outside")
+
+
+def move_agent_outside(data: OutsideAgent) -> ClaudeSession:
+    if data.cli_session_id is None:
+        raise TerminalError("There is no saved conversation to move.")
+    return resume_agent(AgentResume(provider=data.provider, cli_session_id=data.cli_session_id), outside=data)
+
+
+def outside_agent_action(data: OutsideAgent, action: str) -> ClaudeSession | None:
+    return {"view": view_agent_outside, "stop": stop_agent_outside, "move": move_agent_outside}[action](data)
 
 
 def _close_outside(pids: list[int], conversation: str | None, action: str) -> None:
@@ -821,7 +917,7 @@ def resume(data: ResumeStart) -> ClaudeSession:
 _resume_lock = threading.Lock()
 
 
-def resume_agent(data: AgentResume) -> ClaudeSession:
+def resume_agent(data: AgentResume, *, outside: OutsideAgent | None = None) -> ClaudeSession:
     """Resume the named conversation exactly, in its saved working directory."""
     if data.provider == "claude":
         if not data.cwd:
@@ -841,6 +937,11 @@ def resume_agent(data: AgentResume) -> ClaudeSession:
             native = native_thread(row, active)
             if row.cli_session_id == key or (native and native.id == key):
                 return row
+        if outside is not None:
+            _codex_command()  # check launch prerequisites before closing the original terminal
+            _agent_model(data.provider, thread.model or None)
+            _close_outside_agent(outside, active, "take_over")
+            active = codex_history.writers()
         if any(key in writer.conversations for writer in active):
             raise TerminalError(
                 "This conversation is open outside Cairn. Close it there before resuming here."

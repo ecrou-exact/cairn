@@ -50,9 +50,9 @@ Open **AI** from the sidebar, a project, or a task. Choose Claude Code, Codex, o
 - **Codex** uses the local signed-in `codex` executable.
 - **Ollama** uses the Codex CLI with Ollama as its model provider. Have Ollama running and enter an installed, tool-capable model in the launcher or set it in **Settings → AI**.
 
-Install the executables on the Cairn host for the account running the app. The **AI** dashboard shows token usage for saved Codex and Ollama conversations, including the context window when the CLI reports it. It also shows Codex account limits when available. Choose **Resume** on an ended session or recent local conversation. Close a conversation in its original terminal or editor before resuming it in Cairn.
+Install the executables on the Cairn host for the account running the app. The **AI** dashboard shows token usage for saved Codex and Ollama conversations, including the context window when the CLI reports it. It also shows Codex account limits when available. Choose **Resume** on an ended session or recent local conversation.
 
-Cairn detects Codex and Ollama conversations in the local Codex history of the account running the app. Ollama conversations started through Codex carry the usage and resume information. Standalone `ollama run` terminals appear while running and show their model.
+Cairn detects Codex and Ollama conversations in the local Codex history of the account running the app. **Live activity** shows the recorded turn, tools, and subagents. Open **Read transcript** to follow a conversation started elsewhere. A dedicated terminal with exclusive ownership can be stopped or moved to Cairn after confirmation. Close sessions on a shared Codex process from their original client before resuming them here. Standalone `ollama run` terminals show their model and can be stopped from Cairn.
 
 ## Cairn from your own Claude Code
 

@@ -1,4 +1,4 @@
-"""A Claude Code conversation in a terminal, read from its transcript as it grows (D-075): for a
+"""An agent conversation in a terminal, read from its transcript as it grows (D-075): for a
 session Cairn did not open, whose own terminal cannot be mirrored. Read-only: nothing typed here
 reaches it. Run by Cairn as `python conversation_view.py <transcript.jsonl>`.
 
@@ -56,7 +56,7 @@ def words(content: Any) -> str:
     for block in content if isinstance(content, list) else []:
         if isinstance(block, dict):
             kind = block.get("type")
-            if kind == "text":
+            if kind in ("text", "Text", "input_text", "output_text"):
                 parts.append(str(block.get("text", "")))
             elif kind == "image":
                 parts.append("[image]")
@@ -111,9 +111,87 @@ def render(entry: Any) -> list[str]:
     return out
 
 
-def show(raw: bytes) -> None:
+def codex_payload(entry: Any) -> tuple[str, dict]:
+    if not isinstance(entry, dict) or not isinstance(payload := entry.get("payload"), dict):
+        return "", {}
+    if entry.get("type") == "event_msg" and payload.get("type") == "item_completed":
+        item = payload.get("item")
+        return "item", item if isinstance(item, dict) else {}
+    return str(entry.get("type") or ""), payload
+
+
+def codex_message(kind: str, payload: dict) -> tuple[str, str]:
+    """Use recorded user turns and visible answers, excluding raw prompts and reasoning."""
+    match (kind, payload.get("type")):
+        case ("event_msg", "user_message"):
+            return "user", words(payload.get("message"))
+        case ("event_msg", "agent_message"):
+            return "assistant", words(payload.get("message"))
+        case ("item", "UserMessage"):
+            return "user", words(payload.get("content"))
+        case ("item", "AgentMessage"):
+            return "assistant", words(payload.get("content"))
+        case _:
+            return "", ""
+
+
+def codex_arguments(payload: dict) -> dict:
+    args = payload.get("arguments")
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except (ValueError, RecursionError):
+            return {}
+    return args if isinstance(args, dict) else {}
+
+
+def render_codex(entry: Any) -> list[str]:
+    kind, payload = codex_payload(entry)
+    role, message = codex_message(kind, payload)
+    if message:
+        if role == "user":
+            return [
+                "",
+                *(
+                    f"{BAR}{BOLD}{'  ' if n else '❯ '}{line}{RESET}"
+                    for n, line in enumerate(lines_of(message, 60))
+                ),
+                "",
+            ]
+        return [
+            "",
+            *(
+                f"{'  ' if n else ORANGE + '● ' + RESET}{line}"
+                for n, line in enumerate(lines_of(message, 400))
+            ),
+            "",
+        ]
+    if kind == "response_item" and payload.get("type") in ("function_call", "custom_tool_call"):
+        name, args = str(payload.get("name") or ""), codex_arguments(payload)
+        if name in ("exec_command", "shell", "shell_command"):
+            return call("Bash", {"command": args.get("cmd") or args.get("command")})
+        return call(name, args)
+    if kind == "item" and payload.get("type") == "CommandExecution":
+        command = payload.get("command")
+        return call(
+            "Bash", {"command": " ".join(map(str, command)) if isinstance(command, list) else command}
+        )
+    if kind == "item" and payload.get("type") in ("DynamicToolCall", "McpToolCall"):
+        return call(str(payload.get("tool") or "Tool"), codex_arguments(payload))
+    if kind == "response_item" and payload.get("type") in ("function_call_output", "custom_tool_call_output"):
+        output = payload.get("output")
+        result = words(output.get("content") if isinstance(output, dict) else output)
+        if result:
+            return [
+                f"  {DIM}{'⎿ ' if n == 0 else '  '}{line}{RESET}"
+                for n, line in enumerate(lines_of(result, RESULT_LINES))
+            ]
+    return []
+
+
+def show(raw: bytes, renderer=render) -> None:
     try:
-        out = render(json.loads(raw))
+        out = renderer(json.loads(raw))
     except (ValueError, RecursionError):
         return
     if out:
@@ -122,6 +200,7 @@ def show(raw: bytes) -> None:
 
 def main() -> int:
     path, pending = sys.argv[1], b""
+    renderer = render_codex if sys.argv[2:] == ["codex"] else render
     sys.stdout.reconfigure(encoding="utf-8", errors="replace", newline="")
     print(f"{DIM}Read-only: this conversation runs in another terminal.{RESET}\r\n", flush=True)
     with open(path, "rb") as handle:
@@ -138,7 +217,7 @@ def main() -> int:
                 continue
             *complete, pending = (pending + data).split(b"\n")
             for raw in complete:
-                show(raw)
+                show(raw, renderer)
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@
   {% else %}<form method="post" action="{{ url_for('agents.open_assistant') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-outline-secondary" type="submit">Open Cairn assistant</button>
   </form>{% endif %}
-  <a class="btn btn-outline-secondary" href="{{ url_for('claude.live') }}">Live activity</a>
+  <a class="btn btn-outline-secondary" href="{{ url_for('agents.live') }}">Live activity</a>
   <a class="btn btn-outline-secondary" href="{{ url_for('settings.index', _anchor='agents.default_provider') }}">AI settings</a>
   <a class="btn btn-outline-secondary" href="{{ url_for('claude.index') }}">Claude Code details</a>
   <cn-confirm message="Clear ended AI sessions?" detail="Removes ended sessions from Cairn's list. The providers keep their conversations." confirm-label="Clear">

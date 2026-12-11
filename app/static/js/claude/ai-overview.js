@@ -56,7 +56,10 @@ async function refresh() {
     const cards = [...document.querySelectorAll('[data-ai-external]')];
     const changed = cards.length !== external.size || cards.some((card) => {
       const item = external.get(card.dataset.aiExternal);
-      return !item || item.running !== card.classList.contains('is-running');
+      return !item || item.running !== card.classList.contains('is-running')
+        || String(Boolean(item.can_view)) !== card.dataset.aiCanView
+        || String(Boolean(item.can_stop)) !== card.dataset.aiCanStop
+        || String(Boolean(item.can_move)) !== card.dataset.aiCanMove;
     });
     document.getElementById('ai-outside-changed').hidden = !changed;
     for (const card of cards) {

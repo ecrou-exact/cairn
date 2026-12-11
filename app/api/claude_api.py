@@ -15,6 +15,7 @@ from app.core.schema.claude import (
     CurrentPage,
     FromGithub,
     NewProjectStart,
+    OutsideAgent,
     OutsideStop,
     ResumeStart,
     SessionLink,
@@ -95,9 +96,10 @@ def start_agent_session():
     return jsonify(session={**details, "url": details["agent_url"]}), 201
 
 
+@claude_api.get("/agents/live")
 @claude_api.get("/claude/live")
 def live():
-    """What every running Claude is doing, as a graph; `session`: one of them, in full."""
+    """The activity of running agents, or the details of one session."""
     return jsonify(live_core.graph(request.args.get("session") or None))
 
 
@@ -235,6 +237,15 @@ def stop_outside():
     """Close a Claude Code running outside Cairn."""
     _guard(terminal_core.stop_outside, body(OutsideStop))
     return jsonify(ok=True)
+
+
+@claude_api.post("/agents/outside/<any(view,stop,move):action>")
+def outside_agent(action: str):
+    session = _guard(terminal_core.outside_agent_action, body(OutsideAgent), action)
+    if session is None:
+        return jsonify(ok=True)
+    details = claude_core.describe(session)
+    return jsonify(session={**details, "url": details["agent_url"] or details["url"]}), 201
 
 
 @claude_api.post("/claude/clean")

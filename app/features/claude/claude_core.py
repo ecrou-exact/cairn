@@ -133,54 +133,65 @@ def outside() -> list[dict[str, Any]]:
     return sessions
 
 
-def agent_activity() -> dict[str, Any]:
-    """Live sessions outside Cairn and recent, untracked Codex conversations."""
-    writes = codex_history.writers()
-    rows = list(
-        db.session.scalars(select(ClaudeSession).where(ClaudeSession.kind.in_(codex_history.CODEX_KINDS)))
-    )
-    known_pids = terminal_core.running_pids()
-    for row in rows:
-        if row.pid in known_pids:
-            known_pids.update(codex_history.process_ids(row.pid, row.created_at.timestamp()))
-    tracked = {row.cli_session_id for row in rows}
-    live_ids = {key for writer in writes for key in writer.conversations}
-    available = codex_history.threads(live_ids)
-    recent = codex_history.threads(limit=50)
+def _native_card(
+    thread: codex_history.Thread | None, writer: codex_history.Writer | None = None, *, can_stop: bool = False
+) -> dict[str, Any]:
+    kind = thread.kind if thread else writer.kind
+    cwd = thread.cwd if thread else writer.cwd
+    project = place_core.project_for(cwd)
+    started = (thread.created if thread else writer.started) or 0
+    usage = codex_history.usage(thread) if thread else transcript_core.Usage(model=writer.model)
+    saved = bool(thread and usage.transcript)
+    return {
+        "key": str(thread.id) if thread else f"pid-{writer.pid}",
+        "kind": kind,
+        "provider": AGENTS[kind],
+        "cwd": cwd,
+        "title": usage.title or (project.name if project else Path(cwd).name or AGENTS[kind]),
+        "project": _project_chip(project) if project else None,
+        "usage": usage.as_dict(),
+        "running": writer is not None,
+        "started": datetime.fromtimestamp(started, UTC).isoformat(),
+        "host": codex_history.location(writer) if writer else None,
+        "pid": writer.pid if writer else None,
+        "process_started": writer.started if writer else None,
+        "dedicated": bool(writer and writer.dedicated),
+        "cli_session_id": str(thread.id) if thread else None,
+        "can_resume": saved and writer is None,
+        "can_view": saved and writer is not None,
+        "can_stop": can_stop,
+        "can_move": saved and can_stop,
+    }
 
-    def card(thread: codex_history.Thread | None, writer: codex_history.Writer | None) -> dict[str, Any]:
-        kind = thread.kind if thread else writer.kind
-        cwd = thread.cwd if thread else writer.cwd
-        project = place_core.project_for(cwd)
-        started = (thread.created if thread else writer.started) or 0
-        usage = codex_history.usage(thread) if thread else transcript_core.Usage(model=writer.model)
-        return {
-            "key": str(thread.id) if thread else f"pid-{writer.pid}",
-            "kind": kind,
-            "provider": AGENTS[kind],
-            "cwd": cwd,
-            "title": usage.title or (project.name if project else Path(cwd).name or AGENTS[kind]),
-            "project": _project_chip(project) if project else None,
-            "usage": usage.as_dict(),
-            "running": writer is not None,
-            "started": datetime.fromtimestamp(started, UTC).isoformat(),
-            "host": codex_history.location(writer) if writer else None,
-            "cli_session_id": str(thread.id) if thread else None,
-            "can_resume": bool(thread and writer is None and thread.path.is_file()),
-        }
 
+def native_outside(writers: list[codex_history.Writer]) -> list[dict[str, Any]]:
+    writers_outside = terminal_core.outside_writers(writers)
+    available = codex_history.threads({key for writer in writers_outside for key in writer.conversations})
     external = []
     seen = set()
-    for writer in writes:
-        if writer.pid in known_pids:
-            continue
+    for writer in writers_outside:
+        can_stop = codex_history.can_stop(writer, writers)
         for key in writer.conversations - seen:
             thread = available.get(key)
             if thread and thread.source in codex_history.INTERACTIVE:
-                external.append(card(thread, writer))
+                external.append(_native_card(thread, writer, can_stop=can_stop))
                 seen.add(key)
         if not writer.conversations:
-            external.append(card(None, writer))
+            external.append(_native_card(None, writer, can_stop=can_stop))
+    return external
+
+
+def agent_activity() -> dict[str, Any]:
+    """Live sessions outside Cairn and recent, untracked Codex conversations."""
+    writes = codex_history.writers()
+    tracked = set(
+        db.session.scalars(
+            select(ClaudeSession.cli_session_id).where(ClaudeSession.kind.in_(codex_history.CODEX_KINDS))
+        )
+    )
+    live_ids = {key for writer in writes for key in writer.conversations}
+    recent = codex_history.threads(limit=50)
+    external = native_outside(writes)
     for session in outside():
         external.append(
             {
@@ -204,7 +215,7 @@ def agent_activity() -> dict[str, Any]:
     )
     return {
         "outside": external,
-        "saved": [card(thread, None) for thread in untracked[:25]],
+        "saved": [_native_card(thread) for thread in untracked[:25]],
         "codex_limits": limits,
         "claude_limits": limits_core.limits(),
     }

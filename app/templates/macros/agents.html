@@ -56,6 +56,7 @@
           {% if s.end_reason %}<span>{{ s.end_reason }}</span>{% endif %}
         </p>
       </div>
+      {% if s.running %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('agents.live', session=s.id) }}">Live activity</a>{% endif %}
       {% if s.can_resume and not s.running %}{{ resume_form(s) }}{% endif %}
     </li>
     {% endfor %}
@@ -67,10 +68,24 @@
 </div>
 {%- endmacro %}
 
+{% macro outside_form(s, action, label) -%}
+<form method="post" action="{{ url_for('agents.outside_agent', action=action) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="provider" value="{{ s.kind }}">
+  <input type="hidden" name="pid" value="{{ s.pid }}">
+  <input type="hidden" name="started" value="{{ s.process_started }}">
+  {% if s.cli_session_id %}<input type="hidden" name="cli_session_id" value="{{ s.cli_session_id }}">{% endif %}
+  <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+  <button class="btn btn-sm {{ 'btn-outline-danger' if action == 'stop' else 'btn-outline-secondary' }}" type="submit">{{ label }}</button>
+</form>
+{%- endmacro %}
+
 {% macro external_sessions(sessions, running=False) -%}
 <ul class="cn-claude-cards">
   {% for s in sessions %}
-  <li class="cn-claude-card {{ 'is-running' if running else 'is-ended' }}" data-ai-external="{{ s.key }}">
+  <li class="cn-claude-card {{ 'is-running' if running else 'is-ended' }}" data-ai-external="{{ s.key }}"
+      data-ai-can-view="{{ 'true' if s.can_view else 'false' }}" data-ai-can-stop="{{ 'true' if s.can_stop else 'false' }}"
+      data-ai-can-move="{{ 'true' if s.can_move else 'false' }}">
     {% if s.usage.window %}{{ gauge(s.usage) }}{% endif %}
     <div class="cn-claude-card-body">
       <p class="cn-claude-card-title">{{ s.title }}</p>
@@ -79,7 +94,24 @@
         <code>{{ s.cwd }}</code>
       </p>
       <p class="cn-claude-card-facts"><span>{{ s.provider }}</span>{% if s.host %}<span>{{ s.host }}</span>{% endif %} {{ metrics(s.usage) }}</p>
-      {% if running and s.cli_session_id and s.kind != 'claude' %}<p class="form-text mb-0">Close the conversation there to resume it in Cairn.</p>{% endif %}
+      {% if running %}
+        {% set graph_key = ('pid-' ~ s.pid) if s.kind == 'claude' else ('outside-' ~ s.key) %}
+        <div class="cn-agent-card-actions">
+          <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('agents.live', session=graph_key) }}">Live activity</a>
+          {% if s.can_view %}{{ outside_form(s, 'view', 'Read transcript') }}{% endif %}
+          {% if s.can_move %}
+          <cn-confirm message="Move this conversation to Cairn?" detail="Cairn closes the original terminal, interrupts its current work, and resumes the saved conversation here." confirm-label="Move here">
+            {{ outside_form(s, 'move', 'Move to Cairn') }}
+          </cn-confirm>
+          {% endif %}
+          {% if s.can_stop %}
+          <cn-confirm message="Stop this session?" detail="Cairn closes its terminal and interrupts its current work." confirm-label="Stop session" danger>
+            {{ outside_form(s, 'stop', 'Stop') }}
+          </cn-confirm>
+          {% endif %}
+        </div>
+        {% if s.cli_session_id and s.kind != 'claude' and not s.can_move %}<p class="form-text mb-0">Close the conversation in its original terminal or editor to resume it here.</p>{% endif %}
+      {% endif %}
     </div>
     {% if s.can_resume %}{{ resume_form(s) }}{% endif %}
   </li>

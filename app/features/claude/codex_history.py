@@ -6,6 +6,7 @@ import json
 import math
 import os
 import sqlite3
+import sys
 import time
 import tomllib
 import uuid
@@ -16,7 +17,7 @@ from pathlib import Path
 
 import psutil
 
-from app.features.claude.transcript_core import Usage, epoch, host_of, tail_lines
+from app.features.claude.transcript_core import Usage, epoch, host_of, own_ancestors, tail_lines
 
 CODEX_KINDS = ("codex", "ollama")
 NAMES = {"codex", "codex.exe", "codex-app-server", "codex-app-server.exe"}
@@ -62,6 +63,7 @@ class Writer:
     conversations: frozenset[uuid.UUID]
     kind: str
     model: str = ""
+    dedicated: bool = False
 
 
 def home() -> Path:
@@ -117,7 +119,9 @@ def _thread(row: dict, providers: dict) -> Thread | None:
     if not thread_id or not isinstance(row.get("cwd"), str) or not row["cwd"]:
         return None
     path = Path(row.get("rollout_path") or ".").resolve()
-    if not any(path.is_relative_to(home() / name) for name in ("sessions", "archived_sessions")):
+    if path.suffix != ".jsonl" or not any(
+        path.is_relative_to(home() / name) for name in ("sessions", "archived_sessions")
+    ):
         return None
     provider = str(row.get("model_provider") or "")
     return Thread(
@@ -195,6 +199,18 @@ def _looks_like_ollama(args: list[str]) -> bool:
     )
 
 
+def _has_terminal(process: psutil.Process) -> bool:
+    if os.name == "nt" or process.terminal():
+        return True
+    if sys.platform == "linux":
+        # psutil's terminal device map can miss PTYs opened after Cairn started.
+        try:
+            return Path(f"/proc/{process.pid}/fd/0").readlink().parent == Path("/dev/pts")
+        except OSError:
+            pass
+    return False
+
+
 def writers() -> list[Writer]:
     """Find real Codex processes. A shared daemon can own several threads."""
     found = []
@@ -206,16 +222,23 @@ def writers() -> list[Writer]:
         try:
             args = process.cmdline()
             started = process.info["create_time"] or 0
-            terminal = process.terminal() if os.name != "nt" else bool(args)
+            terminal = bool(args) and _has_terminal(process)
             if name in OLLAMA_NAMES:
                 if terminal and len(args) >= 3 and args[1] == "run" and not args[2].startswith("-"):
-                    found.append(Writer(process.pid, process.cwd(), started, frozenset(), "ollama", args[2]))
+                    found.append(
+                        Writer(process.pid, process.cwd(), started, frozenset(), "ollama", args[2], True)
+                    )
                 continue
             keys = _open_ids(process)
+            flags = args[1 : args.index("--")] if "--" in args else args[1:]
+            server = name not in {"codex", "codex.exe"} or bool(
+                {"app-server", "exec-server", "exec", "e"} & set(flags)
+            )
+            dedicated = bool(terminal and not server and len(keys) == 1)
             # Old clients expose the exact id in the resume command even when handles are unavailable.
-            if not keys and "resume" in args[1:]:
+            if not keys and "resume" in flags and not server:
                 keys = frozenset(key for arg in args[args.index("resume") + 1 :] if (key := _id(arg)))
-            if not keys and (not terminal or any(arg in {"app-server", "exec-server"} for arg in args[1:])):
+            if not keys and (not terminal or server):
                 continue
             if not keys and started:
                 logged = threads(_log_ids({process.pid}, started, time.time()))
@@ -229,11 +252,24 @@ def writers() -> list[Writer]:
                     started,
                     keys,
                     "ollama" if _looks_like_ollama(args) else "codex",
+                    dedicated=dedicated,
                 )
             )
         except (OSError, psutil.Error):
             continue
     return found
+
+
+def can_stop(writer: Writer, active: list[Writer]) -> bool:
+    """Only a dedicated terminal with exclusive ownership can be closed from Cairn."""
+    if not writer.dedicated or writer.pid in own_ancestors():
+        return False
+    family = process_ids(writer.pid, writer.started)
+    return bool(family) and all(
+        other.pid not in family and not (writer.conversations & other.conversations)
+        for other in active
+        if other.pid != writer.pid
+    )
 
 
 def process_ids(pid: int | None, started: float) -> set[int]:
