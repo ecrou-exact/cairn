@@ -613,3 +613,7 @@
 ## D-111 · 2026-12-11 · accepted — MCP actor identity for every coding agent
 
 - The actor validator accepts session identities from the provider registry. Tool calls use their existing approval settings, and changes record the provider and session in Cairn's activity log.
+
+## D-112 · 2026-12-11 · accepted — AI credit in Cairn commits
+
+- Use one `Co-authored-by` trailer per assistant when a commit includes AI-assisted work on Cairn. `CONTRIBUTING.md` defines the format, and the default agent instructions apply the owner's attribution policy to other repositories.

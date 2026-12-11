@@ -254,7 +254,7 @@ def test_rules_reach_every_session(app, ctx, tmp_path, fake_claude):
     from pathlib import Path
 
     text = Path(rules).read_text(encoding="utf-8")
-    assert "No AI attribution" in text and "Use pytest -q." in text
+    assert "Co-authored-by" in text and "Use pytest -q." in text
 
 
 def test_new_project_and_resume(ctx, tmp_path, fake_claude, monkeypatch):

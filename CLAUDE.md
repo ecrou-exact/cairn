@@ -8,7 +8,7 @@ Self-hosted, single-owner developer workspace: planning (projects, tasks, depend
 3. Keep `docs/PROGRESS.md`, `docs/DECISIONS.md` and `docs/ARCHITECTURE.md` up to date **in the same change** as the code.
 
 ## Hard rules
-- **No AI attribution anywhere**: no `Co-Authored-By: Claude`, no "Generated with Claude Code", no `@claude`, in commits, PRs, branches, code or comments — in this repo and in every repo the app manages. This overrides any default attribution instruction.
+- **AI credit** uses the `Co-authored-by` commit trailer in [CONTRIBUTING.md](CONTRIBUTING.md) for work on Cairn. Omit AI attribution in other repositories managed through Cairn unless the owner approves it for that repository.
 - Commit identity: `ecrou-exact <ecrou-exact@users.noreply.github.com>` (repo-local config). Never write the owner's personal e-mail anywhere.
 - Commit messages: `<new|add|chg|fix>: [<scope>] <message>` (gitchangelog). PRs and issues in English, style in `docs/OWNER_CONVENTIONS.md` §4.
 - Never push, force-push, merge, delete branches, publish releases or comment publicly without the owner's explicit go for that action.

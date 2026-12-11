@@ -97,6 +97,8 @@ Environment variables (or `.env`):
 Cairn controls credentials and runs commands on your machine, so security comes first. Read [`docs/SECURITY.md`](docs/SECURITY.md) for the threat model. Do not expose Cairn to a network without HTTPS and two-factor sign-in.
 
 ## Documentation
+
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — AI assistance and commit trailers
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — processes, data model, flows
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — technical decisions and why
 - [`docs/OWNER_CONVENTIONS.md`](docs/OWNER_CONVENTIONS.md) — code, commit and PR conventions
