@@ -4,7 +4,7 @@ instances. Read back on the other machine: what is new is added, what changed is
 there, what is newer here stays. Shown first, written only when the owner confirms.
 
 Never in the file: secrets, tokens, the vault, `.env`, the history of changes, Claude's sessions.
-Folders are this machine's: a project already here keeps its own, a new one gets the one the owner gives.
+Folders are this machine's. The owner can choose one when confirming an import.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from app.core.db_class.planning import Dependency, ExternalCondition, Project, T
 from app.core.db_class.resource import Resource, ResourceLink
 from app.core.db_class.worklink import WorkLink
 from app.core.extensions import db
+from app.core.schema.planning import ProjectUpdate
 from app.core.utils.events import publish
 from app.core.utils.history import batch
 from app.core.utils.logger import log_action
@@ -50,7 +51,7 @@ MODELS: dict[str, type] = {
     "work_link": WorkLink,
 }
 DERIVED = {"is_open", "blocked_by_count", "unblocks_count", "score", "score_explain"}
-KEPT_HERE = {"project": {"local_path", "slug"}}  # this machine's own
+KEPT_HERE = {"project": {"deleted_at", "local_path", "slug"}}  # this machine's own
 
 
 class TransferError(ValueError):
@@ -233,10 +234,12 @@ def _merge(data: dict[str, Any], folder: str | None) -> dict[str, Any]:
             if model is Project:
                 if values["id"] != project_id:
                     raise TransferError("This file is damaged (two projects).")
-                values["local_path"] = here.local_path if here else (folder or None)
-                values["slug"] = here.slug if here else projects_core._free_slug(values["slug"])
-                if not here and values.get("image_name") not in data["files"]:
-                    values["image_name"] = None
+                if here is None:
+                    values["local_path"] = folder or None
+                    values["slug"] = projects_core._free_slug(values["slug"])
+                    values["deleted_at"] = None
+                    if values.get("image_name") not in data["files"]:
+                        values["image_name"] = None
             if model is Task and values.get("project_id") != project_id:
                 raise TransferError("This file is damaged (a task of another project).")
             for name in DERIVED:
@@ -256,7 +259,13 @@ def _merge(data: dict[str, Any], folder: str | None) -> dict[str, Any]:
             else:
                 done["kept"] += 1
         db.session.flush()
-    return {"counts": counts, "changed": changed, "exists": here is not None}
+    return {
+        "counts": counts,
+        "changed": changed,
+        "exists": here is not None,
+        "trashed": here is not None and here.is_deleted,
+        "local_path": here.local_path if here is not None else None,
+    }
 
 
 def preview(blob: bytes, folder: str | None = None) -> dict[str, Any]:
@@ -279,11 +288,16 @@ class _TriedOut(Exception):
         self.found = found
 
 
-def bring(blob: bytes, folder: str | None = None) -> tuple[Project, dict[str, Any]]:
+def bring(
+    blob: bytes, folder: str | None = None, *, restore_trashed: bool = False
+) -> tuple[Project, dict[str, Any]]:
     """Import, all or nothing."""
     data = read(blob)
     with batch():
         found = _merge(data, folder)
+        if found["trashed"] and not restore_trashed:
+            raise TransferError("This project is in Trash. Review the import again to restore it.")
+        project = db.session.get(Project, uuid.UUID(data["project"]))
         for name, content in data["files"].items():
             try:
                 body = base64.b64decode(content, validate=True)
@@ -297,8 +311,12 @@ def bring(blob: bytes, folder: str | None = None) -> tuple[Project, dict[str, An
                 raise TransferError("This file is damaged (an attached file differs).")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(body)
-        project = db.session.get(Project, uuid.UUID(data["project"]))
-        dependencies_core.refresh_derived()
+        if found["trashed"]:
+            projects_core.restore(project.id)
+        else:
+            dependencies_core.refresh_derived()
+        if folder and project.local_path != folder:
+            projects_core.update(project.id, ProjectUpdate(local_path=folder))
         log_action(
             "project.import",
             target_type="project",

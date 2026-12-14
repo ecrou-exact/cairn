@@ -112,6 +112,7 @@ Configurable lists (types, statuses, workflow transitions, priorities, score wei
 
 ## 3b. Planning (Phase 3)
 - Code: `features/projects/` and `features/tasks/` (`tasks_core`, `dependencies_core` with `refresh_derived`, `score_core`, `quickadd_core`, `timer_core`, `workflow`), `features/trash/`, `features/history/`; API in `api/planning_api.py`; schemas in `core/schema/planning.py`.
+- **Project import** (D-084) uses `features/projects/transfer_core.py`. The folder picker calls the owner-only `GET /api/folders`, backed by `features/folder/browse_core.py`, for one level of folders at a time on the Cairn host. The confirmation form applies the chosen path and explicitly authorizes restoration when the preview finds the project in Trash.
 - **Score** (`score_core.py`): `project weight × Σ weight × value`, each value in 0..1 — priority (critical 1, high .7, medium .4, low .1), importance and urgency ((n−1)/4), deadline (1 when due or late, down to 0 at `deadline_horizon_days`), hard deadline (the deadline value again), unblocks (open tasks waiting on it transitively, /5, max 1), quick win (1/(1+h/4), .5 without estimate), age (days/30, max 1). Weights: setting `tasks.score_weights`. Every task keeps the breakdown shown on its page.
 - **What should I do now?** open, not blocked, not waiting, `do_on`/`start_on` not in the future, by score.
 - **History:** one batch per owner action, undo per batch (D-024). Soft delete everywhere; hard delete only from `/trash`.

@@ -1,0 +1,4 @@
+.cn-import-folder-picker { width: min(92vw, 36rem); }
+.cn-import-folder-path { overflow-wrap: anywhere; }
+.cn-import-folder-list { max-height: min(40vh, 20rem); overflow-y: auto; }
+.cn-import-folder-list button { width: 100%; text-align: start; overflow-wrap: anywhere; }

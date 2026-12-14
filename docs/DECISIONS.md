@@ -482,7 +482,8 @@
 
 ## D-084 · 2026-11-23 · accepted — A project from one machine to another
 - Owner request: work at the office and at home. **Export** (project page) gives one file: the project, its tasks and subtasks, dependencies, conditions, timers, comments, resources with their files, linked work, instances. **Import** (Projects page) shows what it would change, then writes it all or nothing.
-- Rows keep their ids, so the same project is merged back and forth: new rows added, changed ones taken when newer in the file, newer ones here kept. The folder and the address (slug) stay this machine's; a new project asks for its folder.
+- Rows keep their IDs. An import adds new rows and applies changes when the file is newer. The project keeps its local address (slug). When a project is in Trash, the preview offers **Restore and import**, which also restores tasks that were moved to Trash with the project.
+- On the import preview, **Browse** starts in Home and lets the owner choose an existing folder on the Cairn host. The owner can also type a path or leave the field blank to keep the current folder.
 - An **exchange folder** (setting `projects.transfer_folder`: a Nextcloud, Dropbox or Syncthing folder, a USB key) spares the download and the upload: Export saves there, Import lists what is there. Mail cannot carry a file from a link (`mailto:` has no attachments), so it is not offered.
 - Not in the file: secrets, tokens, the vault, `.env`, the history of changes, Claude's sessions. Scores and counters are recomputed. An import is not undoable: the preview says what it does first.
 

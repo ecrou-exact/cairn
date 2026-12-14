@@ -196,7 +196,13 @@ def import_apply(token: str):
         return redirect(url_for("projects.import_form"))
     folder = (request.form.get("folder") or "").strip() or None
     try:
-        project, _ = transfer_core.bring(path.read_bytes(), folder)
+        folder = validate(ProjectUpdate, {"local_path": folder}).local_path
+        project, _ = transfer_core.bring(
+            path.read_bytes(), folder, restore_trashed=request.form.get("restore_trashed") == "1"
+        )
+    except FormErrors as exc:
+        flash(exc.errors["local_path"], "danger")
+        return redirect(url_for("projects.import_form"))
     except transfer_core.TransferError as exc:
         flash(str(exc), "danger")
         return redirect(url_for("projects.import_form"))

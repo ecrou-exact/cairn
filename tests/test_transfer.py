@@ -1,6 +1,7 @@
 """A project from one machine to another (D-084)."""
 
 import io
+from pathlib import Path
 
 import pytest
 
@@ -81,7 +82,9 @@ def test_pages(app, signed_in):
     assert blob[:2] == b"\x1f\x8b"
     shown = signed_in.post("/projects/import", data={"file": (io.BytesIO(blob), "loo.cairn")})
     page = shown.data.decode()
-    assert "brought up to date" in page
+    assert "merges in newer changes" in page
+    assert "data-browse-folder" in page
+    assert "Leave blank to keep <code>/work/loo</code>" in page
     token = page.split("/projects/import/")[1][:32]
     done = signed_in.post(f"/projects/import/{token}", follow_redirects=True).data.decode()
     assert "is up to date with the file" in done
@@ -89,6 +92,73 @@ def test_pages(app, signed_in):
     bad = signed_in.post("/projects/import", data={"file": (io.BytesIO(b"x"), "x")}, follow_redirects=True)
     assert b"not a file exported by Cairn" in bad.data
     assert signed_in.post("/projects/import/../x").status_code == 404
+
+
+def test_import_a_project_in_trash(app, signed_in, tmp_path):
+    with app.app_context():
+        project, first, then = _work_machine()
+        blob = transfer_core.export(project)
+        project_id, first_id, then_id = project.id, first.id, then.id
+        tasks_core.delete(then_id)
+        projects_core.delete(project_id)
+
+    shown = signed_in.post("/projects/import", data={"file": (io.BytesIO(blob), "loo.cairn")})
+    page = shown.data.decode()
+    assert "Restore and import" in page
+    assert "data-browse-folder" in page
+    token = page.split("/projects/import/")[1][:32]
+    confirm_url = f"/projects/import/{token}"
+
+    refused = signed_in.post(confirm_url, follow_redirects=True)
+    assert b"This project is in Trash" in refused.data
+    with app.app_context():
+        assert projects_core.get_project(project_id, deleted=True).local_path == "/work/loo"
+
+    folder = tmp_path / "restored"
+    folder.mkdir()
+    done = signed_in.post(
+        confirm_url, data={"restore_trashed": "1", "folder": str(folder)}, follow_redirects=True
+    )
+    assert done.status_code == 200
+    assert done.request.path == "/projects/loo"
+    assert b"is up to date with the file" in done.data
+    with app.app_context():
+        assert projects_core.get_project(project_id).local_path == str(folder)
+        assert tasks_core.get_task(first_id).title == "Tree"
+        assert tasks_core.get_task(then_id, deleted=True).title == "Ship"
+
+
+def test_import_a_new_project_from_a_browsed_folder(app, signed_in, home, tmp_path, monkeypatch):
+    with home.app_context():
+        project, _, _ = _work_machine()
+        blob = transfer_core.export(project)
+        project_id = project.id
+
+    repos = tmp_path / "My repos & projects"
+    folder = repos / "Loo"
+    folder.mkdir(parents=True)
+    (repos / "README.txt").write_text("My repositories", encoding="utf-8")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+    shown = signed_in.post("/projects/import", data={"file": (io.BytesIO(blob), "loo.cairn")})
+    page = shown.data.decode()
+    assert "data-browse-folder" in page
+    assert app.test_client().get("/api/folders").status_code == 401
+    start = signed_in.get("/api/folders").get_json()
+    assert start["path"] == str(tmp_path)
+    assert {"name": repos.name, "path": str(repos)} in start["folders"]
+    listing = signed_in.get("/api/folders", query_string={"path": str(repos)})
+    assert listing.cache_control.no_store
+    assert listing.get_json()["folders"] == [{"name": folder.name, "path": str(folder)}]
+    selected = signed_in.get("/api/folders", query_string={"path": str(folder)}).get_json()
+    assert selected["parent"] == str(repos)
+    assert selected["folders"] == []
+    assert signed_in.get("/api/folders", query_string={"path": str(repos / "missing")}).status_code == 400
+
+    token = page.split("/projects/import/")[1][:32]
+    assert signed_in.post(f"/projects/import/{token}", data={"folder": selected["path"]}).status_code == 302
+    with app.app_context():
+        assert projects_core.get_project(project_id).local_path == str(folder)
 
 
 def test_the_exchange_folder(app, signed_in, tmp_path):
@@ -111,7 +181,7 @@ def test_the_exchange_folder(app, signed_in, tmp_path):
     (name,) = [p.name for p in shared.iterdir()]
     assert name in signed_in.get("/projects/import").data.decode()
     seen = signed_in.post("/projects/import", data={"name": name}).data.decode()
-    assert "brought up to date" in seen
+    assert "merges in newer changes" in seen
     assert (
         b"not in the exchange folder"
         in signed_in.post("/projects/import", data={"name": "../x.cairn"}, follow_redirects=True).data
