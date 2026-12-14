@@ -491,9 +491,11 @@ def _codex_mcp(session_id: uuid.UUID) -> str:
     )
     approval = "approve" if get_setting("claude.cairn_writes_allowed") else "prompt"
     command = json.dumps(settings["command"], ensure_ascii=False)
+    # Codex's stdio environment needs the desktop bus address to reach the Linux keyring.
     return (
         f"mcp_servers.{mcp_server.SERVER_NAME}={{command={command}, "
         f"args={json.dumps(settings['args'], ensure_ascii=False)}, env={{{env}}}, enabled=true, "
+        'env_vars=["DBUS_SESSION_BUS_ADDRESS"], '
         f'default_tools_approval_mode="{approval}", tools={{{tools}}}}}'
     )
 

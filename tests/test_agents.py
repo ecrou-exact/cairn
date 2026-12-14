@@ -42,6 +42,7 @@ def test_ollama_default_starts_task_with_shared_mcp(app, signed_in, tmp_path, mo
     server = config["mcp_servers"]["cairn"]
     sid = detail_url.rsplit("/", 1)[-1]
     assert server["env"]["CAIRN_MCP_SESSION"] == sid
+    assert server["env_vars"] == ["DBUS_SESSION_BUS_ADDRESS"]
     assert server["default_tools_approval_mode"] == "prompt"
     assert server["tools"]["list_tasks"]["approval_mode"] == "approve"
     with app.app_context():
