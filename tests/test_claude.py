@@ -254,7 +254,7 @@ def test_rules_reach_every_session(app, ctx, tmp_path, fake_claude):
     from pathlib import Path
 
     text = Path(rules).read_text(encoding="utf-8")
-    assert "No AI attribution" in text and "Use pytest -q." in text
+    assert "Co-authored-by" in text and "Use pytest -q." in text
 
 
 def test_new_project_and_resume(ctx, tmp_path, fake_claude, monkeypatch):
@@ -575,7 +575,7 @@ def test_main_claude_opens_once_and_takes_up_its_conversation(ctx, tmp_path, fak
     again = main_core.open_main()
     assert again.cli_session_id == conversation
     assert "--resume" in _wait_for(again.id, "ARGS")[0]
-    assert "main Claude" in main_core.rules(again.cwd) and "take_note" in main_core.rules("/elsewhere")
+    assert "Cairn's assistant" in main_core.rules(again.cwd) and "take_note" in main_core.rules("/elsewhere")
 
 
 def test_main_claude_opens_only_with_the_web_server(app, monkeypatch):

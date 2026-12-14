@@ -35,7 +35,7 @@ from app.features.worklinks import github_work_core, worklinks_core
 tasks = Blueprint("tasks", __name__)
 
 # The task page in tabs (D-047): what to do, its place in the plan, files, discussion, Claude.
-TASK_TABS = ("work", "plan", "linked", "git", "files", "discussion", "claude")
+TASK_TABS = ("work", "plan", "linked", "git", "files", "discussion", "ai", "claude", "codex")
 
 DEPENDENCY_DIRECTIONS = {
     # form choice -> (kind, this task is the source?)
@@ -289,6 +289,8 @@ def detail(task_id: uuid.UUID):
         related=related_core.related_for(task),
         conditions=conditions_core.for_task(task.id),
         claude=claude_core.overview(task_id=task.id) if tab == "claude" else None,
+        codex=claude_core.codex_sessions(request.args, task_id=task.id) if tab == "codex" else None,
+        agents=claude_core.agent_sessions(request.args, task_id=task.id) if tab == "ai" else None,
         custom_fields=workflow.custom_fields(),
         condition_kinds=conditions_core.KIND_LABELS,
         condition_icons=conditions_core.KIND_ICONS,
@@ -473,15 +475,16 @@ def run(task_id: uuid.UUID):
 
     branch = request.form.get("branch", "").strip()[:250]
     folder = request.form.get("folder", "").strip()
+    provider = get_setting("agents.default_provider")
     try:
         if folder:
             known = [str(f) for f in copies_core.folders(tasks_core.get_task(task_id).project)]
             if folder not in known:
                 raise terminal_core.TerminalError("This folder is not a copy of the project.")
-            data = SessionStart(folder=folder, preset="run")
+            data = SessionStart(folder=folder, preset="run", provider=provider)
         else:
             told = RUN_BRANCH.format(branch=branch) if branch else ""
-            data = SessionStart(task_id=task_id, preset="run", detail=told, worktree=False)
+            data = SessionStart(task_id=task_id, preset="run", detail=told, worktree=False, provider=provider)
         session = terminal_core.start(data)
     except (terminal_core.TerminalError, tasks_core.TaskNotFound, ValueError) as exc:
         flash(str(exc), "danger")

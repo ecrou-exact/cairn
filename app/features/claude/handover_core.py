@@ -32,7 +32,7 @@ WORK_LIMIT = 7000  # with the preamble, under what a session starts with
 STALE = timedelta(seconds=60)  # an older request is refused: nothing opens by surprise later
 EVERY = 0.7
 PREAMBLE = (
-    "Cairn's main Claude hands you this work, approved by the owner. Stay within this project, ask "
+    "Cairn's assistant hands you this work, approved by the owner. Stay within this project, ask "
     "the owner when something is unclear, and do not commit or push without their go. When you "
     "are done or stuck, tell Cairn with take_note.\n\n"
 )
@@ -125,7 +125,7 @@ def _open(request_id: uuid.UUID) -> None:
     request = db.session.get(ClaudeRequest, request_id)
     if utcnow() - request.created_at > STALE:
         return _answer(request_id, "refused", error="It was asked too long ago.")
-    running = [row for row in terminal_core.sessions() if terminal_core.is_running(row.id)]
+    running = [row for row in terminal_core.sessions(kind=None) if terminal_core.is_running(row.id)]
     here = [row for row in running if row.project_id == request.project_id]
     if here:
         names = ", ".join(row.title for row in here)
@@ -138,7 +138,12 @@ def _open(request_id: uuid.UUID) -> None:
         return None  # given up on meanwhile
     place = {"task_id": request.task_id} if request.task_id else {"project_id": request.project_id}
     preset = "task" if request.task_id else "free"
-    data = SessionStart(preset=preset, detail=PREAMBLE + request.work, **place)
+    data = SessionStart(
+        preset=preset,
+        detail=PREAMBLE + request.work,
+        provider=get_setting("agents.default_provider"),
+        **place,
+    )
     try:
         session = terminal_core.start(data)
     except terminal_core.TerminalError as exc:

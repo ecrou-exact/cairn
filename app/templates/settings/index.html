@@ -51,10 +51,19 @@
     <p class="cn-setting-description">{{ d.description }}</p>
     <form method="post" action="{{ url_for('settings.update', key=d.key) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% if d.key == 'agents.default_provider' %}
+      <label class="visually-hidden" for="value-{{ d.key }}">{{ d.label }}</label>
+      <select class="form-select" id="value-{{ d.key }}" name="value">
+        {% for provider, name in providers.items() %}
+        <option value="{{ provider | tojson | forceescape }}" {% if state.value == provider %}selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+      {% else %}
       <cn-vitrine kind="json" vt-mode="edit" vt-label="{{ d.key }}.json">
         <label class="visually-hidden" for="value-{{ d.key }}">{{ d.label }} (JSON)</label>
         <textarea class="form-control cn-code-fallback" id="value-{{ d.key }}" name="value" rows="4" spellcheck="false">{{ state.value | pretty_json }}</textarea>
       </cn-vitrine>
+      {% endif %}
       <div class="cn-setting-actions">
         <button class="btn btn-primary btn-sm" type="submit">Save</button>
       </div>

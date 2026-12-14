@@ -4,6 +4,7 @@
 {% from "macros/comments.html" import comments_panel %}
 {% from "macros/graph.html" import graph_stage, graph_assets %}
 {% from "macros/claude.html" import session_card, start_form %}
+{% from "macros/agents.html" import agent_launch, agent_panel, codex_panel %}
 {% from "macros/worklinks.html" import work_panel %}
 {% from "macros/git.html" import task_git %}
 {% block title %}{{ task.title }}{% endblock %}
@@ -15,6 +16,7 @@
 {{ graph_assets() }}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/comments/comments.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/claude/claude.css') }}">
+{% if tab in ('ai', 'codex') %}<link rel="stylesheet" href="{{ url_for('static', filename='css/components/list.css') }}">{% endif %}
 {% endblock %}
 {% block scripts %}{% if tab == "git" %}<script type="module" src="{{ url_for('static', filename='js/components/cn-refresh.js') }}"></script>{% endif %}<script type="module" src="{{ url_for('static', filename='js/resources/panel.js') }}"></script>
 <script type="module" src="{{ url_for('static', filename='js/components/cn-vitrine.js') }}"></script>
@@ -83,9 +85,9 @@
     <details class="cn-menu">
       <summary class="btn btn-outline-light cn-menu-more" title="More"><i class="fa-solid fa-ellipsis" aria-hidden="true"></i><span class="visually-hidden">More actions</span></summary>
       <div class="cn-menu-panel" role="menu" aria-label="More actions">
-        <a class="cn-menu-item" role="menuitem" href="{{ url_for('tasks.detail', task_id=task.id, tab='claude') }}"><i class="fa-solid fa-claude" aria-hidden="true"></i><span>Claude on this task</span></a>
+        {% if task.project and task.project.local_path %}{{ agent_launch(task=task, label="Open AI session", menu=True) }}{% endif %}
         <a class="cn-menu-item" role="menuitem" href="{{ url_for('tasks.edit', task_id=task.id) }}"><i class="fa-solid fa-pen" aria-hidden="true"></i><span>Edit</span></a>
-        <a class="cn-menu-item" role="menuitem" href="{{ url_for('tasks.brief', task_id=task.id) }}"><i class="fa-solid fa-download" aria-hidden="true"></i><span>Brief for Claude (.md)</span></a>
+        <a class="cn-menu-item" role="menuitem" href="{{ url_for('tasks.brief', task_id=task.id) }}"><i class="fa-solid fa-download" aria-hidden="true"></i><span>Task brief (.md)</span></a>
         <hr class="cn-menu-sep">
         <cn-confirm message="Move “{{ task.title }}” to the trash?" detail="{% if subtasks %}Its {{ subtasks | length }} subtask{{ 's' if subtasks | length > 1 }} go with it. {% endif %}You can undo, or restore it from the trash." confirm-label="Move to trash" danger>
           <form method="post" action="{{ url_for('tasks.delete', task_id=task.id) }}">
@@ -137,7 +139,7 @@
       ("git", "fa-code-branch", "Git", None) if task.project else none,
       ("files", "fa-paperclip", "Files", (resources | length) or None),
       ("discussion", "fa-comments", "Discussion", (comments | length) or None),
-      ("claude", "fa-claude", "Claude", None)] | select %}
+      ("ai", "fa-terminal", "AI", None)] | select %}
   <a class="cn-tab" href="{{ url_for('tasks.detail', task_id=task.id, tab=key) }}" {% if tab == key %}aria-current="page"{% endif %}>
     <i class="fa-solid {{ icon }}" aria-hidden="true"></i><span>{{ label }}</span>{% if count %}<span class="cn-tab-count">{{ count }}</span>{% endif %}
   </a>
@@ -302,6 +304,19 @@
     {{ resources_panel("task", task, resources, max_mb) }}
     {% elif tab == "discussion" %}
     {{ comments_panel("task", task, comments, inherited) }}
+    {% elif tab == "ai" %}
+    {{ agent_panel(agents, project=task.project, task=task) }}
+    <section class="cn-panel" id="brief" aria-labelledby="brief-title">
+      <h2 id="brief-title">Task brief</h2>
+      <details>
+        <summary>Show the brief</summary>
+        <script type="application/json" id="task-brief">{{ brief | tojson }}</script>
+        <cn-vitrine kind="markdown" source="task-brief" vt-variant="full" vt-tabs="true" vt-label="Task brief"></cn-vitrine>
+      </details>
+      <p class="form-text"><a href="{{ url_for('tasks.brief', task_id=task.id) }}">Download as Markdown</a></p>
+    </section>
+    {% elif tab == "codex" %}
+    {{ codex_panel(codex, project=task.project, task=task) }}
     {% else %}
     <section class="cn-panel cn-claude-panel" aria-labelledby="claude-run-title">
       <h2 id="claude-run-title"><i class="fa-solid fa-claude" aria-hidden="true"></i> Claude on this task</h2>

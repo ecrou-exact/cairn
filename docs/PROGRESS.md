@@ -88,6 +88,11 @@ Goal: owner approves architecture + design direction.
 - [x] 300+ cards measured: ~0.4 s server, ~0.8 s first draw, < 4 ms per zoom (D-046)
 
 ## Phase 5 — Claude  *(current)*
+- [x] Live activity, read-only outside transcripts and controls for dedicated Codex and Ollama terminals (D-113)
+- [x] Cairn MCP reads and writes work under the session identity of each registered provider (D-111)
+- [x] Codex and Ollama token usage, exact conversation resume and outside-session detection in the AI dashboard (D-110)
+- [x] One AI launcher and dashboard with selectable Claude Code, Codex and Ollama providers (D-109)
+- [x] Launch Codex from a project or task and track its sessions in Cairn (D-108)
 - [x] Claude Code in a terminal inside Cairn (the owner's own `claude`, own sign-in), in a project's folder or on a task with its brief; every session on the machine in view with its context %, model, title, activity; running count in the menu (D-050)
 - [x] Claude from anywhere: launcher (header, Alt+C, palette, buttons in context), intents (task, pull request, fix, review, new project), owner's rules in every session, resume any conversation in Cairn (D-051)
 - [x] Cairn's MCP server over stdio in every session opened from Cairn: read the plan, create tasks and subtasks, change statuses, link, comment — changes approved in Claude Code, logged and undoable as `claude:<session>` (D-052)

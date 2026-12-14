@@ -1,0 +1,6 @@
+{
+  "label": "Default AI provider",
+  "category": "AI",
+  "description": "The provider selected when opening a session or starting Cairn's assistant. Choose claude, codex or ollama.",
+  "value": "claude"
+}

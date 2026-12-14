@@ -101,9 +101,9 @@
 
     {% if resource.kind == "skill" %}
     <section class="cn-panel" aria-labelledby="skill-title">
-      <h2 id="skill-title">For Claude</h2>
+      <h2 id="skill-title">For AI agents</h2>
       {% if resource.path %}<dl class="cn-facts"><div><dt>Folder</dt><dd><code>{{ resource.path }}</code></dd></div></dl>{% endif %}
-      <p class="form-text">{% if usages %}Given to the Claude sessions opened from Cairn on the projects and tasks it is attached to.{% else %}Given to every Claude session opened from Cairn. Attach it to a project or a task to keep it for them.{% endif %} A session already open gets it the next time it is opened.</p>
+      <p class="form-text">{% if usages %}Given to the agent sessions opened from Cairn on the projects and tasks it is attached to.{% else %}Given to every agent session opened from Cairn. Attach it to a project or a task to keep it for them.{% endif %} A session already open gets it the next time it is opened.</p>
     </section>
     {% endif %}
 

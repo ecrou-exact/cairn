@@ -1,0 +1,6 @@
+{
+  "label": "Ollama API URL",
+  "category": "AI",
+  "description": "The address of Ollama's OpenAI-compatible API as seen from the Cairn host. Include /v1/ at the end.",
+  "value": "http://127.0.0.1:11434/v1/"
+}

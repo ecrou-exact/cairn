@@ -1,0 +1,6 @@
+{
+  "label": "Default Ollama model",
+  "category": "AI",
+  "description": "An installed, tool-capable Ollama model name. You can also choose a model when opening a session.",
+  "value": ""
+}

@@ -56,7 +56,7 @@
         <span class="cn-card-head-end">
         {{ marks(project, hidden_view) }}
         {% if project.status != "active" %}<span class="cn-badge">{{ project.status }}</span>{% endif %}
-        {% if project.local_path %}<button class="cn-icon-button cn-claude-go" type="button" data-claude-launch data-project="{{ project.id }}" title="Claude in {{ project.name }}"><i class="fa-solid fa-claude" aria-hidden="true"></i><span class="visually-hidden">Claude in {{ project.name }}</span></button>{% endif %}</span>
+        {% if project.local_path %}<button class="cn-icon-button cn-claude-go" type="button" data-claude-launch data-project="{{ project.id }}" title="Open AI in {{ project.name }}"><i class="fa-solid fa-terminal" aria-hidden="true"></i><span class="visually-hidden">Open AI in {{ project.name }}</span></button>{% endif %}</span>
       </div>
       {% if project.github_repo %}<code class="cn-muted">{{ project.github_repo }}</code>{% endif %}
       {% set intro = project.description_md.split("
@@ -87,7 +87,7 @@
           <td>{% if st.overdue %}<span class="cn-due-late">{{ st.overdue }}</span>{% else %}0{% endif %}</td>
           <td>{{ st.next_due | relative_day if st.next_due else "—" }}</td>
           <td><time datetime="{{ project.updated_at.isoformat() }}">{{ project.updated_at.strftime("%d %b") }}</time></td>
-          <td class="cn-row-actions">{{ marks(project, hidden_view) }}{% if project.local_path %}<button class="cn-icon-button" type="button" data-claude-launch data-project="{{ project.id }}" title="Claude in {{ project.name }}"><i class="fa-solid fa-claude" aria-hidden="true"></i><span class="visually-hidden">Claude</span></button>{% endif %}<a class="cn-icon-button" href="{{ url_for('projects.edit', slug=project.slug) }}" title="Edit"><i class="fa-solid fa-pen" aria-hidden="true"></i><span class="visually-hidden">Edit</span></a></td>
+          <td class="cn-row-actions">{{ marks(project, hidden_view) }}{% if project.local_path %}<button class="cn-icon-button" type="button" data-claude-launch data-project="{{ project.id }}" title="Open AI in {{ project.name }}"><i class="fa-solid fa-terminal" aria-hidden="true"></i><span class="visually-hidden">Open AI</span></button>{% endif %}<a class="cn-icon-button" href="{{ url_for('projects.edit', slug=project.slug) }}" title="Edit"><i class="fa-solid fa-pen" aria-hidden="true"></i><span class="visually-hidden">Edit</span></a></td>
         </tr>
         {% endfor %}
       </tbody>

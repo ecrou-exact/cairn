@@ -59,10 +59,11 @@ function card(node) {
   const type = el('span', 'cn-gcard-type');
   type.append(icon(`fa-solid ${d.icon}`));
   top.append(type, el('span', 'cn-gcard-project', d.kind === 'session' ? d.project?.name || d.where : d.agent || label));
-  if (d.kind === 'session') top.append(el('span', 'cn-gcard-score', `${Math.round(d.context)}%`));
+  if (d.kind === 'session' && d.context != null) top.append(el('span', 'cn-gcard-score', `${Math.round(d.context)}%`));
   if (d.live) top.append(el('span', 'cn-live-pulse'));
   const meta = el('div', 'cn-gcard-meta');
   meta.append(el('span', 'cn-live-state', d.state));
+  if (d.provider) meta.append(el('span', '', d.provider));
   if (d.model) meta.append(el('span', '', d.model));
   if (d.calls) meta.append(chip('', 'fa-solid fa-hammer', String(d.calls)));
   if (d.failed) meta.append(chip('cn-gcard-due is-late', 'fa-solid fa-xmark', String(d.failed)));
@@ -89,9 +90,13 @@ function showPanel(id, d) {
   head.append(chip(`cn-project-chip cn-color-${d.project?.color || color}`, `fa-solid ${d.icon}`, d.project?.name || label), close);
   const facts = el('dl', 'cn-facts');
   facts.append(fact('State', d.state));
+  if (d.provider) facts.append(fact('Provider', d.provider));
   if (d.agent) facts.append(fact('Agent', d.agent));
   if (d.model) facts.append(fact('Model', d.model));
-  if (d.kind === 'session') facts.append(fact('Context', `${d.context}%`), fact('Runs', d.where), fact('Folder', d.cwd));
+  if (d.kind === 'session') {
+    if (d.context != null) facts.append(fact('Context', `${d.context}%`));
+    facts.append(fact('Runs', d.where), fact('Folder', d.cwd));
+  }
   if (d.path) facts.append(fact('File', d.path));
   if (d.pid) facts.append(fact('Process', d.pid));
   if (d.family) facts.append(fact('Started', `${d.family} other process${d.family > 1 ? 'es' : ''}`));
@@ -115,7 +120,7 @@ function showPanel(id, d) {
     parts.push(steps);
   }
   const actions = el('div', 'cn-gpanel-actions');
-  for (const [href, text, main] of [[d.drill, 'Its own graph', true], [d.url, 'Open its terminal', false]]) {
+  for (const [href, text, main] of [[d.drill, 'Its own graph', true], [d.url, 'Open its terminal', false], [d.dashboard, 'Outside sessions', false]]) {
     if (!href) continue;
     const link = el('a', `btn ${main ? 'btn-primary' : 'btn-outline-secondary'}`, text);
     link.href = href;
@@ -158,7 +163,7 @@ function summary() {
   stage.querySelector('[data-graph-empty]').hidden = current.nodes.length > 0;
 }
 
-const load = () => api(`/claude/live${session ? `?${new URLSearchParams({ session })}` : ''}`);
+const load = () => api(`/agents/live${session ? `?${new URLSearchParams({ session })}` : ''}`);
 const fit = (smooth) => { if (graph) fitCards(graph, current.nodes, smooth); };
 
 async function start() {
@@ -244,6 +249,7 @@ start()
   .then(() => {
     setInterval(refresh, EVERY);
     subscribe('claude.changed', refresh);
+    subscribe('agents.changed', refresh);
     document.addEventListener('visibilitychange', refresh);
   })
   .catch((error) => {

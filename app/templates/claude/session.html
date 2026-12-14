@@ -1,6 +1,7 @@
 {% extends "layout/shell.html" %}
 {% from "macros/claude.html" import gauge, tokens, usage_left %}
-{% block title %}{{ session.title }} · Claude{% endblock %}
+{% from "macros/agents.html" import metrics, resume_form %}
+{% block title %}{{ session.title }} · {{ session.provider or 'Terminal' }}{% endblock %}
 {% block styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='vendor/xterm/xterm.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/list.css') }}">
@@ -8,24 +9,28 @@
 {% endblock %}
 {% block scripts %}
 <script type="module" src="{{ url_for('static', filename='js/components/cn-terminal.js') }}"></script>
-<script type="module" src="{{ url_for('static', filename='js/claude/overview.js') }}"></script>
+{% if session.kind not in ('codex', 'ollama') %}<script type="module" src="{{ url_for('static', filename='js/claude/overview.js') }}"></script>{% endif %}
 {% if log %}<script type="module" src="{{ url_for('static', filename='js/components/cn-vitrine.js') }}"></script>{% endif %}
 {% endblock %}
 {% block content %}
+{% set agent = session.provider %}
+{% set unified = request.blueprint == 'agents' %}
 <section class="cn-claude-band" data-claude-card="{{ session.id }}" aria-labelledby="session-title">
-  {% if session.kind == "claude" %}{{ gauge(session.usage, "lg") }}{% else %}<span class="cn-instance-mark" aria-hidden="true"><i class="fa-solid fa-server"></i></span>{% endif %}
+  {% if session.kind == "claude" or session.usage.window %}{{ gauge(session.usage, "lg") }}{% else %}<span class="cn-instance-mark" aria-hidden="true"><i class="fa-solid {{ 'fa-terminal' if agent else 'fa-server' }}"></i></span>{% endif %}
   <div class="cn-claude-band-main">
     <nav class="cn-claude-band-crumbs" aria-label="Breadcrumb">
-      <a href="{{ url_for('claude.index') }}">{{ "Claude" if session.kind == "claude" else "Running" }}</a>
-      {% if session.project %}<span aria-hidden="true">/</span><a href="{{ url_for('projects.detail', slug=session.project.slug, tab=('claude' if session.kind == 'claude' else 'instances')) }}">{{ session.project.name }}</a>{% endif %}
-      {% if session.task %}<span aria-hidden="true">/</span><a href="{{ url_for('tasks.detail', task_id=session.task.id, tab='claude') }}">{{ session.task.title }}</a>{% endif %}
+      <a href="{{ url_for('agents.index' if unified else 'codex.index' if session.kind == 'codex' else 'claude.index') }}">{{ 'AI' if unified else agent or 'Running' }}</a>
+      {% if session.project %}<span aria-hidden="true">/</span><a href="{{ url_for('projects.detail', slug=session.project.slug, tab='ai' if unified else session.kind if agent else 'instances') }}">{{ session.project.name }}</a>{% endif %}
+      {% if session.task %}<span aria-hidden="true">/</span><a href="{{ url_for('tasks.detail', task_id=session.task.id, tab='ai' if unified else session.kind if agent else 'claude') }}">{{ session.task.title }}</a>{% endif %}
     </nav>
     <h1 id="session-title">{{ session.title }}</h1>
     <p class="cn-claude-card-facts">
       <span class="cn-claude-state" data-claude-state>{{ "running" if session.running else "ended" }}</span>
+      {% if unified %}<span>{{ agent }}</span>{% endif %}
       {% if session.kind == "claude" %}
       {% if session.usage.model %}<span>{{ session.usage.model | replace("claude-", "") }}</span>{% endif %}
       <span data-claude-tokens>{{ tokens(session.usage) }}</span>
+      {% elif agent %}{{ metrics(session.usage) }}
       {% else %}
       {% for port in session.ports %}<a class="cn-port" href="http://localhost:{{ port }}/" target="_blank" rel="noopener noreferrer">localhost:{{ port }}</a>{% else %}{% if session.port %}<span>PORT={{ session.port }}</span>{% endif %}{% endfor %}
       {% endif %}
@@ -35,18 +40,21 @@
   </div>
   <div class="cn-session-actions">
   <a class="btn btn-outline-light" href="{{ back }}" title="Back to where you were: the session goes on"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i><span>Back</span></a>
+  {% if session.can_resume and not session.running %}{{ resume_form(session) }}{% endif %}
   {% if session.running %}
-  <cn-confirm message="{{ 'Stop this Claude session?' if session.kind == 'claude' else ('Stop this instance?' if session.kind == 'instance' else 'Close this log?') }}" detail="{{ 'Like closing its terminal: Claude stops here. Its conversation stays in Claude Code (claude --resume).' if session.kind == 'claude' else ('Its process and the ones it started are stopped.' if session.kind == 'instance' else 'Only the view is closed: what it shows goes on.') }}" confirm-label="{{ 'Stop it' if session.kind == 'claude' else ('Stop it' if session.kind == 'instance' else 'Close it') }}" danger>
-    <form method="post" action="{{ url_for('claude.stop', session_id=session.id) }}">
+  {% set stop_message = 'Stop this ' ~ agent ~ ' session?' if agent else ('Stop this instance?' if session.kind == 'instance' else 'Close this log?') %}
+  {% set stop_detail = {'claude': 'Claude Code saves the conversation. You can resume it later.', 'instance': 'Its process and the ones it started are stopped.'} %}
+  <cn-confirm message="{{ stop_message }}" detail="{{ stop_detail.get(session.kind, 'This closes the terminal and stops its current work.' if agent else 'Only the view is closed.') }}" confirm-label="{{ 'Stop it' if session.kind != 'log' else 'Close it' }}" danger>
+    <form method="post" action="{{ url_for('agents.stop' if unified else 'claude.stop', session_id=session.id) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button class="btn btn-outline-danger" type="submit" title="Stop it for good (its conversation stays in Claude Code)"><i class="fa-solid fa-stop" aria-hidden="true"></i><span>{{ "Stop the session" if session.kind != "log" else "Close the log" }}</span></button>
+      <button class="btn btn-outline-danger" type="submit"><i class="fa-solid fa-stop" aria-hidden="true"></i><span>{{ "Stop the session" if session.kind != "log" else "Close the log" }}</span></button>
     </form>
   </cn-confirm>
   {% endif %}
   </div>
 </section>
 
-{% if session.kind == "claude" %}
+{% if agent %}
 <details class="cn-fold cn-claude-link">
   <summary><i class="fa-solid fa-link" aria-hidden="true"></i> {{ "Change its project" if session.project else "Free: link to a project" }}</summary>
   <div class="cn-fold-body cn-claude-link-forms">
@@ -63,7 +71,7 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label class="cn-claude-field" for="link-name"><span>New project</span><input class="form-control" id="link-name" name="name" required maxlength="120" value="{{ session.cwd.replace('\\', '/').rstrip('/').split('/')[-1] }}"></label>
       <label class="cn-claude-field" for="link-folder"><span>Folder (full path)</span><input class="form-control" id="link-folder" name="folder" required maxlength="500" value="{{ session.cwd }}"></label>
-      <label class="form-check"><input class="form-check-input" type="checkbox" name="read" value="1" checked> <span class="form-check-label">Claude reads the folder and fills the project (in a new session)</span></label>
+      <label class="form-check"><input class="form-check-input" type="checkbox" name="read" value="1" checked> <span class="form-check-label">Read the folder and fill the project in a new session</span></label>
       <button class="btn btn-primary" type="submit">Create and link</button>
     </form>
   </div>
@@ -71,11 +79,16 @@
 {% endif %}
 
 {% if session.running %}
-<cn-terminal class="cn-claude-terminal" session="{{ session.id }}" nonce="{{ nonce }}" aria-label="Claude Code terminal"></cn-terminal>
+<cn-terminal class="cn-claude-terminal" session="{{ session.id }}" nonce="{{ nonce }}" aria-label="{{ agent ~ ' terminal' if agent else 'Terminal' }}"></cn-terminal>
 {% else %}
 {% if session.kind == "claude" %}
 <div class="cn-empty"><i class="fa-solid fa-claude" aria-hidden="true"></i><h2>This session has ended</h2>
   <p>{{ session.end_reason or "Claude Code was closed." }} Its conversation stays in Claude Code: <code>claude --resume</code> in <code>{{ session.cwd }}</code>.</p></div>
+{% elif agent %}
+<div class="cn-empty"><i class="fa-solid fa-terminal" aria-hidden="true"></i><h2>This {{ agent }} session has ended</h2>
+  {% if session.end_reason %}<p>{{ session.end_reason }}</p>{% endif %}
+  {% if session.exit_code is not none %}<p>Exit code {{ session.exit_code }}.</p>{% endif %}
+</div>
 {% else %}
 <div class="cn-empty"><i class="fa-solid fa-server" aria-hidden="true"></i><h2>It has ended</h2>
   <p>{{ session.end_reason }}{% if session.exit_code is not none %} Exit code {{ session.exit_code }}.{% endif %}</p></div>

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, JsonValue, TypeAdapter, model_validator
+from pydantic import BaseModel, Field, HttpUrl, JsonValue, TypeAdapter, model_validator
 
+from app.core.agents import AgentProvider
+from app.core.schema.claude import AgentModel
 from app.core.schema.common import Strict
 
 
@@ -148,6 +150,9 @@ THEME_NAMES = Literal["auto", "stone", "basalt", "moss", "ember"]
 
 # One type per settings file (checked by tests/test_settings.py). An override must fit it.
 SETTING_TYPES: dict[str, TypeAdapter] = {
+    "agents.default_provider": TypeAdapter(AgentProvider),
+    "agents.ollama_model": TypeAdapter(AgentModel | Literal[""]),
+    "agents.ollama_url": TypeAdapter(HttpUrl),
     "jobs.lanes": TypeAdapter(Lanes),
     "tasks.workflow": TypeAdapter(Workflow),
     "tasks.types": TypeAdapter(Annotated[dict[KEY, TaskType], Field(min_length=1, max_length=40)]),

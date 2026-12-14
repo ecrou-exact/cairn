@@ -11,6 +11,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.core.agents import AGENTS
 from app.core.db_class.base import utcnow
 from app.core.db_class.claude import ClaudeSession
 from app.core.db_class.planning import Project, Task
@@ -206,14 +207,14 @@ def _claude_facts(ref: str) -> dict[str, Any]:
         .where(ClaudeSession.cli_session_id == key)
         .order_by(ClaudeSession.created_at.desc())
     )
-    if row is None:
+    if row is None or row.kind not in AGENTS:
         return {"found": False}
     return {
         "found": True,
         "title": row.title,
         "folder": row.cwd,
-        "conversation": str(row.cli_session_id),
-        "url": f"/claude/sessions/{row.id}",
+        "conversation": str(row.cli_session_id) if row.kind == "claude" else None,
+        "url": f"/claude/sessions/{row.id}" if row.kind == "claude" else f"/agents/sessions/{row.id}",
     }
 
 
@@ -263,7 +264,7 @@ def _known(task: Task) -> list[dict[str, Any]]:
     ):
         found.append({"kind": "branch", "ref": tree.branch, "note": f"its worktree, {tree.path}"})
     for row in db.session.scalars(
-        select(ClaudeSession).where(ClaudeSession.task_id == task.id, ClaudeSession.kind == "claude")
+        select(ClaudeSession).where(ClaudeSession.task_id == task.id, ClaudeSession.kind.in_(AGENTS))
     ):
         found.append({"kind": "claude", "ref": str(row.id), "note": "opened on this task"})
     return found

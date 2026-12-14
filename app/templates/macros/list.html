@@ -37,13 +37,13 @@
   {% else %}
   <button class="visually-hidden" type="submit">Search</button>
   {% endif %}
-  <div class="cn-list-views" role="group" aria-label="Display">
+  {% if page.spec.views | length > 1 %}<div class="cn-list-views" role="group" aria-label="Display">
     {% for view, icon, label in [("table", "fa-table-list", "Table"), ("cards", "fa-grip", "Cards")] if view in page.spec.views %}
       <a class="btn btn-sm btn-outline-secondary" href="{{ page.url(view=view) }}" {% if page.view == view %}aria-current="true"{% endif %}>
         <i class="fa-solid {{ icon }}" aria-hidden="true"></i><span class="visually-hidden">{{ label }}</span>
       </a>
     {% endfor %}
-  </div>
+  </div>{% endif %}
 </form>
 {%- endmacro %}
 

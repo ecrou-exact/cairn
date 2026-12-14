@@ -25,7 +25,7 @@ def test_the_button_runs_only_a_copy(app, signed_in, tmp_path, monkeypatch):
     monkeypatch.setattr(
         terminal_core, "start", lambda data: started.append(data) or type("S", (), {"id": "x"})()
     )
-    assert "Run with Claude" in signed_in.get("/projects/loo?tab=git").data.decode()
+    assert "Run with AI" in signed_in.get("/projects/loo?tab=git").data.decode()
     signed_in.post("/projects/loo/git/run", data={"folder": str(main)})
     assert started[0].preset == "run" and started[0].folder == str(main)
     refused = signed_in.post("/projects/loo/git/run", data={"folder": "/"}, follow_redirects=True)

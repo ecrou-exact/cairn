@@ -21,7 +21,7 @@
     ],
     "links": [],
     "description_md": "Self-hosted workspace for a developer: planning, dependency graph, Claude Code inside, GitHub, local instances.\n\n- Spec: `PROJECT_BRIEF.md`\n- Progress: `docs/PROGRESS.md`, decisions: `docs/DECISIONS.md`\n- This plan: `docs/roadmap.json` (`python manage.py roadmap`). Estimates are rough.",
-    "claude_instructions_md": "- Read `CLAUDE.md`, `docs/PROGRESS.md` and `docs/DECISIONS.md` first.\n- Route to core; every change logged; `python manage.py check` before done.\n- No AI attribution anywhere.\n- The running Cairn uses this folder: work in a git worktree, and never restart it without the owner's go (it closes every Claude)."
+    "claude_instructions_md": "- Read `CLAUDE.md`, `docs/PROGRESS.md` and `docs/DECISIONS.md` first.\n- Route to core; every change logged; `python manage.py check` before done.\n- Use the `Co-authored-by` commit trailer described in `CONTRIBUTING.md` for AI-assisted work.\n- The running Cairn uses this folder: work in a git worktree, and never restart it without the owner's go (it closes every Claude)."
   },
   "tasks": [
     {"key": "p1", "title": "Phase 1 — Discovery", "type": "research", "priority": "medium", "status": "done", "description_md": "Owner's repositories, libraries, architecture, threat model and identity (`docs/PROGRESS.md`, D-001 to D-014)."},

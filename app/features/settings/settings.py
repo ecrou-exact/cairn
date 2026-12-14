@@ -7,6 +7,7 @@ import json
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user
 
+from app.core.agents import AGENTS
 from app.core.utils import settings as settings_core
 from app.features.account import account_core
 
@@ -16,7 +17,10 @@ settings = Blueprint("settings", __name__)
 @settings.get("/settings")
 def index():
     return render_template(
-        "settings/index.html", groups=settings_core.grouped_settings(), themes=account_core.theme_choices()
+        "settings/index.html",
+        groups=settings_core.grouped_settings(),
+        themes=account_core.theme_choices(),
+        providers=AGENTS,
     )
 
 

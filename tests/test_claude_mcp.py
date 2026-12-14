@@ -5,13 +5,14 @@ import json
 import sys
 import uuid
 
+import pytest
 from mcp import Client
 
 from app.core.db_class.activity import Activity
 from app.core.db_class.claude import ClaudeSession
 from app.core.extensions import db
 from app.core.schema.planning import ProjectCreate, TaskCreate
-from app.features.claude import main_core, mcp_server, terminal_core
+from app.features.claude import caller_core, main_core, mcp_server, terminal_core
 from app.features.projects import projects_core
 from app.features.tasks import tasks_core
 
@@ -98,6 +99,33 @@ def test_sessions_get_the_server(app, tmp_path, monkeypatch):
     assert argv[-1] == ",".join(
         f"mcp__cairn__{n}" for n in (*mcp_server.READ_TOOLS, *mcp_server.PROPOSAL_TOOLS)
     )
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex", "ollama"])
+def test_agent_session_reads_and_writes_as_its_provider(app, tmp_path, provider):
+    with app.app_context():
+        project = projects_core.create(ProjectCreate(name="Rules", local_path=str(tmp_path)))
+        first = tasks_core.create(TaskCreate(title="Read these rules", project_id=project.id))
+        session = ClaudeSession(
+            kind=provider, cwd=str(tmp_path), project_id=project.id, cli_session_id=uuid.uuid4()
+        )
+        db.session.add(session)
+        db.session.commit()
+        expected_actor = f"{provider}:{session.id}"
+        caller = caller_core.identify(str(session.id))
+        first_id = str(first.id)
+
+    server = mcp_server.build(app, caller.session_id, actor=caller.actor, folder=caller.folder)
+    brief = _call(server, "get_task", {"task_id": first_id})
+    assert not brief.is_error and "Read these rules" in brief.content[0].text
+    result = _call(server, "create_task", {"title": "Add a rule", "parent_id": first_id})
+    assert not result.is_error
+    with app.app_context():
+        created = tasks_core.get_task(uuid.UUID(_data(result)["id"]))
+        assert created.created_by == expected_actor
+        assert db.session.scalar(
+            db.select(Activity).where(Activity.target_id == str(created.id), Activity.actor == expected_actor)
+        )
 
 
 def test_notes_travel_between_claudes(app, tmp_path):

@@ -10,7 +10,7 @@
     ("projects.index", "fa-folder-tree", "Projects"),
     ("instances.index", "fa-server", "Instances"),
     ("resources.index", "fa-paperclip", "Resources"),
-    ("claude.index", "fa-claude", "Claude"),
+    ("agents.index", "fa-terminal", "AI"),
   ]),
   ("System", [
     ("connections.index", "fa-plug", "Accounts"),
@@ -32,10 +32,10 @@
       <span>Search tasks, projects, resources — or type a task to add</span>
       <kbd>Ctrl K</kbd>
     </button>
-    <a class="cn-claude-header" href="{{ url_for('claude.index') }}" data-claude-launch title="Open Claude (Alt+C): on a task, a project, a pull request, a fix, a new project">
-      <i class="fa-solid fa-claude" aria-hidden="true"></i><span>Claude</span>
+    <a class="cn-claude-header" href="{{ url_for('agents.index') }}" data-claude-launch title="Open AI session (Alt+C)">
+      <i class="fa-solid fa-terminal" aria-hidden="true"></i><span>AI</span>
     </a>
-    <a class="cn-header-limits" href="{{ url_for('claude.index') }}" data-claude-header-limits aria-label="Claude usage of your account" hidden></a>
+    {% if request.blueprint == 'claude' %}<a class="cn-header-limits" href="{{ url_for('claude.index') }}" data-claude-header-limits aria-label="Claude usage of your account" hidden></a>{% endif %}
     <div class="cn-header-actions">
       {% if header_timer %}{% set entry, timed = header_timer %}
       <cn-timer class="cn-timer" started="{{ entry.started_at.isoformat() }}">
@@ -101,7 +101,7 @@
 </div>
 <cn-palette></cn-palette>
 <cn-claude-launch></cn-claude-launch>
-{% if dock %}<cn-claude-dock page="{{ url_for('claude.index') }}"></cn-claude-dock>{% endif %}
+{% if dock %}<cn-claude-dock page="{{ url_for('agents.index') }}"></cn-claude-dock>{% endif %}
 {% endblock %}
 
 {% block shell_scripts %}

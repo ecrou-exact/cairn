@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import psutil
 from sqlalchemy import select
 
+from app.core.agents import AGENTS
 from app.core.db_class.claude import ClaudeSession
 from app.core.extensions import db
 from app.features.claude import transcript_core
@@ -26,6 +27,13 @@ class Caller:
 def identify(given: str | None) -> Caller:
     """From the environment Cairn gives its sessions, else from the Claude Code above this process:
     the same server may be set up for every Claude Code of the machine."""
+    if given:
+        try:
+            row = db.session.get(ClaudeSession, uuid.UUID(given))
+        except ValueError:
+            row = None
+        if row is not None and row.kind in AGENTS:
+            return Caller(given, f"{row.kind}:{given}", row.cwd)
     conversation, folder = None, os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
     try:
         for process in psutil.Process().parents():

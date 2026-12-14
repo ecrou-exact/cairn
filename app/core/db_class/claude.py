@@ -1,4 +1,4 @@
-"""Claude Code sessions run by Cairn in a terminal (D-050).
+"""Sessions run by Cairn in a terminal (D-050).
 
 The terminal itself lives in the web process (`features/claude/terminal_core.py`); this
 row keeps where it ran, its Claude Code session id (which names its transcript), and how
@@ -13,10 +13,11 @@ from datetime import datetime
 from sqlalchemy import ForeignKey, Integer, String, Text, Uuid, false
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.agents import AGENTS
 from app.core.db_class.base import BaseEntity, UTCDateTime
 
 SESSION_STATUSES = ("running", "ended")
-SESSION_KINDS = ("claude", "instance", "log")
+SESSION_KINDS = (*AGENTS, "instance", "log")
 
 
 class ProjectInstance(BaseEntity):
@@ -35,15 +36,14 @@ class ProjectInstance(BaseEntity):
 
 
 class ClaudeSession(BaseEntity):
-    """A terminal Cairn runs (D-050, D-053): Claude Code (`kind` claude) a project's
-    instance (`kind` instance), or a log being followed (`kind` log, D-061)."""
+    """A terminal Cairn runs for Claude Code, Codex, an instance or a log."""
 
     __tablename__ = "claude_session"
 
     project_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("project.id"), index=True)
     task_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("task.id"), index=True)
     cwd: Mapped[str] = mapped_column(String(500), nullable=False)
-    # Not unique: a conversation resumed in Cairn gets a new session row with the same id.
+    # Claude conversations reuse their native id on resume. Other terminals get an internal id.
     cli_session_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
     status: Mapped[str] = mapped_column(String(10), default="running", nullable=False, index=True)

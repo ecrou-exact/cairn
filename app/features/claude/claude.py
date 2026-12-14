@@ -23,10 +23,20 @@ from flask import (
     url_for,
 )
 
-from app.core.schema.claude import OutsideStop, ResumeStart, SessionLink, SessionStart
+from app.core.agents import AGENTS
+from app.core.schema.claude import (
+    AgentResume,
+    CodexStart,
+    OutsideAgent,
+    OutsideStop,
+    ResumeStart,
+    SessionLink,
+    SessionStart,
+)
 from app.core.security.headers import allow_own_frame, csp_terminal
 from app.core.utils.events import latest_event_id
 from app.core.utils.history import batch
+from app.core.utils.settings import get_setting
 from app.core.utils.web import FormErrors, flash_undo, local_path, validate
 from app.features.changesets import changesets_core
 from app.features.claude import claude_core, main_core, terminal_core, tools_core, worktrees_core
@@ -34,6 +44,8 @@ from app.features.graph.graph import with_graph_csp
 from app.features.projects import projects_core
 
 claude = Blueprint("claude", __name__)
+codex = Blueprint("codex", __name__)
+agents = Blueprint("agents", __name__)
 
 KEEP_ALIVE = 15.0
 
@@ -52,6 +64,57 @@ def index():
         proposals=changesets_core.waiting(),
         events_after=after,
     )
+
+
+@codex.get("/codex", endpoint="index")
+def codex_index():
+    after = latest_event_id()
+    page = claude_core.codex_sessions(request.args)
+    return render_template("codex/index.html", page=page, events_after=after)
+
+
+@agents.get("/agents", endpoint="index")
+def agent_index():
+    after = latest_event_id()
+    return render_template(
+        "agents/index.html",
+        page=claude_core.agent_sessions(request.args),
+        activity=claude_core.agent_activity(),
+        events_after=after,
+        assistant=main_core.running(),
+    )
+
+
+@agents.post("/agents/sessions")
+def start_agent():
+    values = {key: request.form.get(key) or None for key in ("project_id", "task_id", "provider", "model")}
+    values["provider"] = values["provider"] or get_setting("agents.default_provider")
+    values["with_brief"] = bool(values["task_id"])
+    back = local_path(request.form.get("next")) or url_for("agents.index")
+    try:
+        row = terminal_core.start(validate(SessionStart, values))
+    except FormErrors as exc:
+        flash(" ".join(exc.errors.values()), "danger")
+    except terminal_core.TerminalError as exc:
+        flash(str(exc), "danger")
+    else:
+        return redirect(url_for("agents.session", session_id=row.id))
+    return redirect(back)
+
+
+@codex.post("/codex/sessions")
+def start_codex():
+    values = {key: request.form.get(key) or None for key in ("project_id", "task_id")}
+    back = local_path(request.form.get("next")) or url_for("codex.index")
+    try:
+        session = terminal_core.start_codex(validate(CodexStart, values))
+    except FormErrors as exc:
+        flash(" ".join(exc.errors.values()), "danger")
+    except terminal_core.TerminalError as exc:
+        flash(str(exc), "danger")
+    else:
+        return redirect(url_for("codex.session", session_id=session.id))
+    return redirect(back)
 
 
 @claude.post("/claude/worktrees/<uuid:worktree_id>/remove")
@@ -81,6 +144,18 @@ def clean():
     return redirect(url_for("claude.index"))
 
 
+@agents.post("/agents/clean")
+def clean_agents():
+    with batch() as batch_id:
+        count = claude_core.clear_ended(tuple(AGENTS))
+    if count:
+        flash_undo(f"Cleared {count} ended session{'s' if count != 1 else ''}.", batch_id)
+    else:
+        flash("No ended sessions to clear.", "info")
+    return redirect(url_for("agents.index"))
+
+
+@agents.post("/agents/assistant", endpoint="open_assistant")
 @claude.post("/claude/main")
 def open_main():
     """Go to Cairn's own Claude, opening it if needed (D-060)."""
@@ -88,8 +163,11 @@ def open_main():
         session = main_core.open_main()
     except terminal_core.TerminalError as exc:
         flash(str(exc), "danger")
-        return redirect(url_for("claude.index"))
-    return redirect(url_for("claude.session", session_id=session.id))
+        return redirect(url_for("agents.index" if request.blueprint == "agents" else "claude.index"))
+    endpoint = (
+        "agents.session" if request.blueprint == "agents" or session.kind != "claude" else "claude.session"
+    )
+    return redirect(url_for(endpoint, session_id=session.id))
 
 
 @claude.get("/claude/tools")
@@ -100,9 +178,10 @@ def tools():
     return render_template("claude/tools.html", overview=tools_core.overview(q, kind), q=q, kind=kind)
 
 
+@agents.get("/agents/live", endpoint="live")
 @claude.get("/claude/live")
 def live():
-    """What every Claude is doing, as a graph (D-059); `session`: one of them, in full."""
+    """Live activity of local agents (D-059, D-113)."""
     key = request.args.get("session", "")[:64]
     try:
         shown = claude_core.describe(terminal_core.get(uuid.UUID(key)))
@@ -120,19 +199,29 @@ def live():
     )
 
 
+@agents.get("/agents/sessions/<uuid:session_id>", endpoint="session")
+@codex.get("/codex/sessions/<uuid:session_id>", endpoint="session")
 @claude.get("/claude/sessions/<uuid:session_id>")
 def session(session_id: uuid.UUID):
     try:
         row = terminal_core.get(session_id)
     except terminal_core.TerminalError:
         abort(404)
+    if request.blueprint == "agents" and row.kind not in AGENTS:
+        abort(404)
+    if request.blueprint == "codex" and row.kind != "codex":
+        abort(404)
+    if row.kind in ("codex", "ollama"):
+        if request.blueprint == "claude":
+            return redirect(url_for("agents.session", session_id=session_id))
+        terminal_core.reconcile_session(row)
     nonce = secrets.token_urlsafe(16)
     page = render_template(
         "claude/session.html",
         session=claude_core.describe(row),
         log=claude_core.ended_log(row),
         **({"dock": False} if main_core.is_main(row) else {}),  # already on the page
-        targets=claude_core.targets(),
+        targets=claude_core.targets() if row.kind in AGENTS else None,
         back=_came_from(row),
         nonce=nonce,
         events_after=latest_event_id(),
@@ -148,6 +237,12 @@ def _came_from(row) -> str:
         if found:
             return found
     described = claude_core.describe(row)
+    if request.blueprint == "agents" or row.kind in ("codex", "ollama"):
+        if described["task"]:
+            return url_for("tasks.detail", task_id=row.task_id, tab="ai")
+        if described["project"]:
+            return url_for("projects.detail", slug=described["project"]["slug"], tab="ai")
+        return url_for("agents.index")
     if described["project"]:
         return url_for("projects.detail", slug=described["project"]["slug"], tab="claude")
     return url_for("claude.index")
@@ -218,13 +313,18 @@ def start():
     return redirect(url_for("claude.session", session_id=session.id))
 
 
+@agents.post("/agents/sessions/<uuid:session_id>/stop", endpoint="stop")
 @claude.post("/claude/sessions/<uuid:session_id>/stop")
 def stop(session_id: uuid.UUID):
     try:
         terminal_core.stop(session_id)
     except terminal_core.TerminalError as exc:
         flash(str(exc), "danger")
-    return redirect(url_for("claude.session", session_id=session_id))
+    return redirect(
+        url_for(
+            "agents.session" if request.blueprint == "agents" else "claude.session", session_id=session_id
+        )
+    )
 
 
 @claude.post("/claude/resume")
@@ -241,6 +341,20 @@ def resume():
         flash(str(exc), "danger")
         return redirect(url_for("claude.index"))
     return redirect(url_for("claude.session", session_id=session.id))
+
+
+@agents.post("/agents/resume")
+def resume_agent():
+    values = {key: request.form.get(key) or None for key in ("provider", "cli_session_id", "cwd")}
+    try:
+        session = terminal_core.resume_agent(validate(AgentResume, values))
+    except FormErrors as exc:
+        flash(" ".join(exc.errors.values()), "danger")
+    except terminal_core.TerminalError as exc:
+        flash(str(exc), "danger")
+    else:
+        return redirect(url_for("agents.session", session_id=session.id))
+    return redirect(local_path(request.form.get("next")) or url_for("agents.index"))
 
 
 @claude.post("/claude/sessions/<uuid:session_id>/link")
@@ -286,3 +400,20 @@ def stop_outside():
     except terminal_core.TerminalError as exc:
         flash(str(exc), "danger")
     return redirect(url_for("claude.index"))
+
+
+@agents.post("/agents/outside/<any(view,stop,move):action>")
+def outside_agent(action: str):
+    values = {key: request.form.get(key) for key in ("pid", "started", "provider", "cli_session_id")}
+    values["cli_session_id"] = values["cli_session_id"] or None
+    try:
+        session = terminal_core.outside_agent_action(validate(OutsideAgent, values), action)
+    except FormErrors as exc:
+        flash(" ".join(exc.errors.values()), "danger")
+    except terminal_core.TerminalError as exc:
+        flash(str(exc), "danger")
+    else:
+        if session is not None:
+            endpoint = "claude.session" if session.kind == "log" else "agents.session"
+            return redirect(url_for(endpoint, session_id=session.id))
+    return redirect(local_path(request.form.get("next")) or url_for("agents.index"))
