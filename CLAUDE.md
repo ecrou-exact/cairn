@@ -41,3 +41,4 @@ Self-hosted, single-owner developer workspace: planning (projects, tasks, depend
 - Never pass the `current_user` proxy to `login_user` or store it: use `current_user._get_current_object()`.
 - Tests: no outer app context around requests (see `tests/conftest.py`); use the `ctx` fixture for direct core calls.
 - Design tokens in `static/css/core/tokens.css`, themes in `themes.css` (every theme defines the same tokens, checked by tests), library bridges in `bridges.css`.
+- The header bell uses `static/js/core/notifications.js`, `GET /api/notifications` and the existing SSE stream. Task completions and managed agent replies feed it (D-114).

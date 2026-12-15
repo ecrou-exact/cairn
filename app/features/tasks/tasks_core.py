@@ -191,7 +191,8 @@ def update(task_id: uuid.UUID, data: TaskUpdate, *, force: bool = False) -> Task
     if not diff:
         return task
     with batch():
-        was_open = workflow.is_open_status(task.status)
+        previous_kind = workflow.kind_of(task.status)
+        was_open = previous_kind in workflow.OPEN_KINDS
         for key in diff:
             setattr(task, key, fields[key])
         now_open = workflow.is_open_status(task.status)
@@ -201,8 +202,13 @@ def update(task_id: uuid.UUID, data: TaskUpdate, *, force: bool = False) -> Task
         elif now_open and not was_open:
             task.completed_at = None
         log_action("task.update", target_type="task", target_id=task.id, diff=diff)
-        if was_open and workflow.kind_of(task.status) == "done":
-            _spawn_next_occurrence(task)
+        if previous_kind != "done" and workflow.kind_of(task.status) == "done":
+            if was_open:
+                _spawn_next_occurrence(task)
+            publish(
+                "notification.task_completed",
+                {"title": "Task completed", "body": task.title, "url": f"/tasks/{task.id}"},
+            )
         refresh_derived()
         _changed(task)
     return task

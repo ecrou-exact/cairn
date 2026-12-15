@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
-from flask import Blueprint, Response, current_app, request, stream_with_context
+from flask import Blueprint, Response, current_app, jsonify, request, stream_with_context
 
 from app.api import ApiError
 from app.core.utils import events as events_core
 
 events = Blueprint("events", __name__)
+
+
+@events.get("/api/notifications")
+def notifications():
+    response = jsonify(notifications=events_core.recent_notifications())
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @events.get("/events")

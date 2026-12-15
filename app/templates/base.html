@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/live-status.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/dialog.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/palette.css') }}">
+  {% block shell_styles %}{% endblock %}
   {% if dock %}<link rel="stylesheet" href="{{ url_for('static', filename='css/claude/dock.css') }}">{% endif %}
   {% block styles %}{% endblock %}
 </head>

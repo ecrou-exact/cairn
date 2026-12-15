@@ -185,6 +185,19 @@ def cmd_claude_hook(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_claude_reply(args: argparse.Namespace) -> int:
+    """Signal a reply to the terminal monitor without writing the contents."""
+    try:
+        payload = json.load(sys.stdin)
+        message = payload.get("last_assistant_message") if isinstance(payload, dict) else None
+        if isinstance(message, str) and message.strip() and payload.get("hook_event_name") == "Stop":
+            with args.signal.open("ab") as signal:
+                signal.write(b"\n")
+    except (OSError, ValueError):
+        pass  # the hook must never interrupt the agent
+    return 0
+
+
 def cmd_autostart(args: argparse.Namespace) -> int:
     from app.core import autostart
 
@@ -270,6 +283,9 @@ def main() -> int:
     sub.add_parser("claude-hook", help="Claude Code's hooks (used by claude-connect)").set_defaults(
         func=cmd_claude_hook
     )
+    reply = sub.add_parser("claude-reply", help="record a reply from a Cairn Claude Code session")
+    reply.add_argument("signal", type=Path)
+    reply.set_defaults(func=cmd_claude_reply)
     connect = sub.add_parser("claude-connect", help="Cairn's tools in every Claude Code of this machine")
     connect.add_argument("action", choices=("show", "on", "off", "status"))
     connect.set_defaults(func=cmd_claude_connect)
