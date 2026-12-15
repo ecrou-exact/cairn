@@ -623,3 +623,10 @@
 
 - Use durable Codex rollout events to show the last user turn, tool activity and reported subagents. Pending commands and verified terminal processes can appear in the live graph. The transcript viewer renders visible messages and tool calls without forwarding input to the original client.
 - An outside action identifies the provider, PID, process creation time and conversation. Stop and Move require a dedicated terminal with exclusive ownership. A shared daemon stays open. Move waits for the terminal to exit and reopens the exact saved conversation. A standalone Ollama terminal can be stopped by its verified process identity.
+
+## D-114 · 2026-12-15 · implemented — A pull request from a branch
+
+- **Create pull request** is in a task's Git tab for its local branches, including one that is not checked out. A project copy with a linked task offers the same action. Choose a GitHub push remote and open against that repository or the repository GitHub identifies as its direct parent. Choose a target branch or use the destination's default.
+- The task title and commit subjects supply editable English text under **What changes**, grouped by commit scope where present. Draft is selected initially. The review shows the exact title and Markdown source, draft state, source and target commits, and any push. The task description stays local.
+- Cairn signs the review for the task and expires it after 30 minutes. The owner's confirmation rechecks the refs. If a push is needed, Git sends the reviewed commit to one branch with normal fast-forward rules and the copy's Git credentials. GitHub creates the pull request through the owner's `gh` sign-in. These actions have no MCP tool.
+- The task keeps the branch and pull request. Push and creation are logged. If the branch was pushed but GitHub did not confirm creation, the owner can retry the same review. Cairn can recover a matching open pull request or reuse a recorded result.

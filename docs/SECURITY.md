@@ -41,5 +41,7 @@
 ## 4. Audit
 Every sensitive action is logged with actor and diff: logins, credential changes, account switches, pushes, PRs, comments, releases, module executions, permission decisions, settings changes.
 
+Pull request creation requires the owner's session, CSRF validation and a signed preview for the task (D-114). The preview binds the repositories, branch tips, title, body and draft state. Cairn rechecks the remote and branch tips at confirmation, pins the commit in a single fast-forward Git refspec and looks for a matching pull request before retrying creation. GitHub resolves the PR head by branch name, so Cairn also checks the returned head and flags a change during creation.
+
 ## 5. Reporting
 Once public: `SECURITY.md` at the repo root explains how to report a vulnerability privately (GitHub private vulnerability reporting).

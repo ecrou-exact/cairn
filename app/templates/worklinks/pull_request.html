@@ -1,0 +1,81 @@
+{% extends "layout/shell.html" %}
+{% from "macros/form.html" import markdown %}
+{% block title %}Create a pull request{% endblock %}
+{% block content %}
+<header class="cn-page-header">
+  <div class="cn-eyebrow"><a href="{{ url_for('tasks.detail', task_id=task.id, tab='git') }}">{{ task.title }}</a></div>
+  <h1>{{ "Review pull request" if stage == "review" else "Create a pull request" }}</h1>
+</header>
+{% if error %}<p role="alert" class="alert alert-danger">{{ error }}</p>{% endif %}
+{% if pull %}
+<section class="cn-panel">
+  {% if stage == "source" %}
+  <h2>Destination</h2>
+  <p>Source branch <code>{{ pull.branch }}</code> in {{ pull.folder }}</p>
+  <form method="post" action="{{ url_for('worklinks.pull_draft', task_id=task.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="folder" value="{{ pull.folder }}">
+    <input type="hidden" name="branch" value="{{ pull.branch }}">
+    <div class="mb-3">
+      <label class="form-label" for="pull-destination">GitHub repositories</label>
+      <select class="form-select" id="pull-destination" name="destination" required>
+        {% for option in pull.destinations %}
+        <option value="{{ option.key }}" {% if option.key == pull.destination %}selected{% endif %}>{{ option.head_repo }} → {{ option.base_repo }} (default target {{ option.default_branch }})</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="pull-base">Target branch</label>
+      <input class="form-control" id="pull-base" name="base" maxlength="250" value="{{ pull.base or '' }}" aria-describedby="pull-base-note">
+      <div id="pull-base-note" class="form-text">Leave blank to use the destination’s default branch.</div>
+    </div>
+    <button class="btn btn-primary" type="submit">Prepare title and body</button>
+  </form>
+  {% else %}
+  <h2>{{ "What GitHub will receive" if stage == "review" else "Title and body" }}</h2>
+  <dl>
+    <dt>Source</dt><dd><code>{{ pull.head_repo }}:{{ pull.branch }}</code> · <code>{{ pull.head_sha }}</code></dd>
+    <dt>Target</dt><dd><code>{{ pull.base_repo }}:{{ pull.base }}</code> · <code>{{ pull.base_sha }}</code></dd>
+    {% if stage == "review" %}
+    <dt>Push</dt>
+    <dd>{% if pull.push %}Push the source commit to <code>{{ pull.head_repo }}:{{ pull.branch }}</code> using <code>{{ pull.remote }}</code>.{% else %}The source commit is already on GitHub.{% endif %}</dd>
+    <dt>Pull request state</dt><dd>{{ "Draft" if pull.draft else "Ready for review" }}</dd>
+    <dt>Title</dt><dd>{{ pull.title }}</dd>
+    <dt>Body (Markdown source)</dt><dd>
+      {% if pull.body %}
+      <script type="application/json" id="pull-body-source">{{ pull.body | tojson }}</script>
+      <cn-vitrine kind="code" source="pull-body-source" vt-language="plaintext"></cn-vitrine>
+      <noscript><pre>{{ pull.body }}</pre></noscript>
+      {% else %}Empty{% endif %}
+    </dd>
+    {% endif %}
+  </dl>
+  {% if stage == "draft" %}
+  <form method="post" action="{{ url_for('worklinks.pull_review', task_id=task.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="draft_token" value="{{ pull.draft_token }}">
+    <div class="mb-3">
+      <label class="form-label" for="pull-title">Title</label>
+      <input class="form-control" id="pull-title" name="title" value="{{ pull.title }}" maxlength="256" required>
+    </div>
+    <div class="mb-3">{{ markdown("body", "Body", pull, {}) }}</div>
+    <div class="form-check mb-3">
+      <input class="form-check-input" id="pull-draft" type="checkbox" name="draft" value="1" {% if pull.draft %}checked{% endif %}>
+      <label class="form-check-label" for="pull-draft">Open as draft</label>
+    </div>
+    <button class="btn btn-primary" type="submit">Preview pull request</button>
+  </form>
+  {% else %}
+  <form method="post" action="{{ url_for('worklinks.pull_confirm', task_id=task.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="confirmation" value="{{ pull.confirmation }}">
+    <button class="btn btn-primary" type="submit">{{ "Confirm push and open pull request" if pull.push else "Confirm and open pull request" }}</button>
+    <button class="btn btn-outline-secondary" type="submit" formaction="{{ url_for('worklinks.pull_edit', task_id=task.id) }}">Edit title and body</button>
+  </form>
+  {% endif %}
+  <p class="mt-3 mb-0"><a href="{{ url_for('worklinks.pull_request', task_id=task.id, folder=pull.folder, branch=pull.branch) }}">Change destination</a></p>
+  {% endif %}
+</section>
+{% endif %}
+<p><a href="{{ url_for('tasks.detail', task_id=task.id, tab='git') }}">Back to the task’s Git tab</a></p>
+{% endblock %}
