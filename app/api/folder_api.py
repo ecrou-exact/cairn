@@ -4,18 +4,35 @@ from __future__ import annotations
 
 import uuid
 
-from flask import jsonify
+from flask import jsonify, request
+from pydantic import ValidationError
 
 from app.api import ApiError, api_blueprint, body
 from app.core.jobs import jobs_core
-from app.core.schema.folder import BringInput, DiscoverMake, GitAction
+from app.core.schema.folder import BringInput, BrowseFolder, DiscoverMake, GitAction
 from app.features.changesets.changesets_core import ChangesetError
-from app.features.folder import copies_core, discover_core, git_core, scan_core
+from app.features.folder import browse_core, copies_core, discover_core, git_core, scan_core
 from app.features.instances.instances_core import InstanceError
 from app.features.projects import projects_core
 from app.features.resources.resources_core import ResourceError
 
 folder_api = api_blueprint("folder_api")
+
+
+@folder_api.get("/folders")
+def browse():
+    """List the immediate subfolders of a folder on the Cairn host."""
+    try:
+        query = BrowseFolder.model_validate(request.args.to_dict())
+    except ValidationError as exc:
+        raise ApiError("Invalid folder path.", 422) from exc
+    try:
+        listing = browse_core.list_folders(query.path)
+    except browse_core.BrowseError as exc:
+        raise ApiError(str(exc), 400) from exc
+    response = jsonify(listing)
+    response.cache_control.no_store = True
+    return response
 
 
 def _project(project_id: uuid.UUID):
