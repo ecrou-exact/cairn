@@ -159,4 +159,5 @@ Goal: owner approves architecture + design direction.
 - [x] Entries removed in Kimai are said and put back as drafts (D-107)
 - [ ] Owner ideas (2026-11-23), later: mail connected for Claude
 - [ ] Calendar, scheduled runs, Gantt timeline, activity feed, right-now panel, alerts
+- [x] Live and recent notifications for completed tasks and AI replies, with optional desktop alerts (D-114)
 - [ ] Security review, E2E (Playwright), docs, logo, packaging, release checklist

@@ -11,10 +11,13 @@ for the commands it runs.
 from __future__ import annotations
 
 import json
+import shlex
+import sys
 from pathlib import Path
 
 from flask import current_app
 
+from app.config import ROOT_DIR
 from app.core.security.vault import KEY_FILE_NAME
 from app.core.utils.settings import get_setting
 from app.features.claude import limits_core, main_core, mcp_server
@@ -44,5 +47,14 @@ def cairn_writes() -> list[str]:
     return [f"mcp__{mcp_server.SERVER_NAME}__{name}" for name in mcp_server.WRITE_TOOLS]
 
 
-def settings_json(cwd: str) -> str:
-    return json.dumps({"statusLine": limits_core.status_line(), "permissions": permissions(cwd)})
+def settings_json(cwd: str, reply_signal: Path) -> str:
+    manage = (ROOT_DIR / "manage.py").as_posix()
+    command = shlex.join((Path(sys.executable).as_posix(), manage, "claude-reply", reply_signal.as_posix()))
+    stop = {"type": "command", "command": command, "timeout": 5}
+    return json.dumps(
+        {
+            "statusLine": limits_core.status_line(),
+            "permissions": permissions(cwd),
+            "hooks": {"Stop": [{"hooks": [stop]}]},
+        }
+    )

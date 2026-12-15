@@ -29,6 +29,7 @@ from typing import Any
 import psutil
 from flask import current_app
 from sqlalchemy import select, update
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.agents import AGENTS, AgentProvider
 from app.core.db_class.base import utcnow
@@ -56,6 +57,7 @@ from app.features.claude import (
     conversation_view,
     main_core,
     mcp_server,
+    replies_core,
     session_settings,
     skills_core,
     transcript_core,
@@ -1066,6 +1068,7 @@ def _launch(
 
     def build(session: ClaudeSession) -> tuple[list[str], tuple[Path, ...]]:
         rules, mcp = _rules_file(session.id, project, session.cwd), _mcp_config(session.id)
+        reply_signal = replies_core.signal_path(current_app.config["CAIRN_DATA_DIR"], session.id)
         skills = skills_core.write_plugin(
             rules.with_name(f"{session.id}-skills"), skills_core.for_session(project, task)
         )
@@ -1076,13 +1079,13 @@ def _launch(
             rules,
             resume=bool(resume),
             mcp=mcp,
-            settings=session_settings.settings_json(session.cwd),
+            settings=session_settings.settings_json(session.cwd, reply_signal),
             skills=skills,
             add_dir=add_dir,
         )
         if model:
             argv[1:1] = ["--model", model]
-        return argv, (rules, mcp, *([skills] if skills else []))
+        return argv, (rules, mcp, reply_signal, *([skills] if skills else []))
 
     return open_session(
         kind="claude",
@@ -1176,6 +1179,10 @@ def _follow(terminal: Terminal) -> None:
 
 def _pump(app: Any, terminal: Terminal) -> None:
     """Read the terminal until it ends, then record how it ended."""
+    notifier = None
+    if terminal.kind in AGENTS:
+        notifier = threading.Thread(target=_watch_replies, args=(app, terminal), daemon=True)
+        notifier.start()
     next_observation = 0.0
     while True:
         try:
@@ -1191,6 +1198,8 @@ def _pump(app: Any, terminal: Terminal) -> None:
                 terminal.observe_native()
                 next_observation = now + 1
     terminal.finish()
+    if notifier is not None:
+        notifier.join()  # collect a reply written just before exit, before cleaning up its signal
     if terminal.left:  # it goes on: Cairn only stops following it
         with _lock:
             _terminals.pop(terminal.session_id, None)
@@ -1204,6 +1213,52 @@ def _pump(app: Any, terminal: Terminal) -> None:
     finally:
         with _lock:
             _terminals.pop(terminal.session_id, None)
+
+
+def _watch_replies(app: Any, terminal: Terminal) -> None:
+    """Follow provider completion records even when the terminal is quiet."""
+    claude = terminal.kind == "claude"
+    path = replies_core.signal_path(app.config["CAIRN_DATA_DIR"], terminal.session_id) if claude else None
+    since = terminal.started
+    marked = 0
+    delivered: set[str] = set()
+    last_change = None
+    while True:
+        with terminal.cond:
+            ended = terminal.cond.wait_for(lambda: terminal.ended, timeout=2.0)
+        try:
+            with app.app_context():
+                if path is None:
+                    row = db.session.get(ClaudeSession, terminal.session_id)
+                    observed = terminal.native_ids.copy()
+                    if row and (thread := native_thread(row, active=[], observed=observed)):
+                        path, since = thread.path, row.created_at.timestamp()
+                if path is not None:
+                    stat = path.stat()
+                    change = (stat.st_mtime_ns, stat.st_size)
+                    if change != last_change:
+                        turns = (
+                            set()
+                            if claude
+                            else replies_core.codex_turns(transcript_core.tail_lines(path), since)
+                        )
+                        count = stat.st_size - marked if claude else len(turns - delivered)
+                        if count > 0:
+                            row = db.session.get(ClaudeSession, terminal.session_id)
+                            if row is not None and not row.is_deleted:
+                                for _ in range(count):
+                                    replies_core.publish_reply(row)
+                                db.session.commit()
+                        delivered.update(turns)
+                        if claude:
+                            marked = stat.st_size
+                        last_change = change
+        except OSError:
+            pass  # the provider may not have written its signal or rollout yet
+        except SQLAlchemyError:
+            app.logger.exception("Could not record an AI reply for session %s", terminal.session_id)
+        if ended:
+            return
 
 
 def record_end(

@@ -623,3 +623,9 @@
 
 - Use durable Codex rollout events to show the last user turn, tool activity and reported subagents. Pending commands and verified terminal processes can appear in the live graph. The transcript viewer renders visible messages and tool calls without forwarding input to the original client.
 - An outside action identifies the provider, PID, process creation time and conversation. Stop and Move require a dedicated terminal with exclusive ownership. A shared daemon stays open. Move waits for the terminal to exit and reopens the exact saved conversation. A standalone Ollama terminal can be stopped by its verified process identity.
+
+## D-114 · 2026-12-15 · accepted — Task and AI notifications
+
+- Notify when a task enters a workflow status of kind `done` or an AI session launched by Cairn completes a reply. Each alert opens its task or session.
+- Claude Code reports replies through the session's Stop hook. Codex and Ollama replies are detected from completed turns in the session's native rollout. Notification events carry the session label and link. Response text stays in the conversation.
+- The signed-in header shows the latest 30 retained notifications. The browser remembers which ones were seen. Users can allow desktop alerts while Cairn is open in the background.

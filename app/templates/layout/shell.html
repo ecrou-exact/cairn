@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 {% from "macros/ui.html" import brand_mark, flashes, avatar %}
 
+{% block shell_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/components/notifications.css') }}">
+{% endblock %}
+
 {% block body %}
 {% set nav_groups = [
   ("Plan", [
@@ -47,6 +51,19 @@
       </cn-timer>
       {% endif %}
       <cn-live-status class="cn-live-status" hidden></cn-live-status>
+      <details class="cn-menu cn-notifications" data-notifications>
+        <summary class="cn-icon-button" aria-label="Notifications" title="Notifications">
+          <i class="fa-solid fa-bell" aria-hidden="true"></i><span class="cn-notifications-count" aria-hidden="true" hidden></span>
+        </summary>
+        <section class="cn-menu-panel cn-notifications-panel" aria-label="Notifications">
+          <div class="cn-notifications-heading">
+            <h2 class="cn-menu-title">Notifications</h2>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-notifications-desktop hidden>Enable desktop alerts</button>
+          </div>
+          <p class="cn-menu-empty" data-notifications-empty>Loading notifications…</p>
+          <ul class="cn-notifications-list"></ul>
+        </section>
+      </details>
       <a class="cn-icon-button" href="{{ url_for('account.security') }}" title="Security"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span class="visually-hidden">Security</span></a>
       <a class="cn-header-profile" href="{{ url_for('account.profile') }}" title="{{ current_user.shown_name }} — profile">{{ avatar(current_user) }}<span class="visually-hidden">Your profile</span></a>
       <form method="post" action="{{ url_for('account.logout') }}">
@@ -99,6 +116,11 @@
     </footer>
   </main>
 </div>
+<div class="cn-notification-toast" data-notification-toast hidden>
+  <a class="cn-menu-item" href="/"></a>
+  <button class="cn-icon-button" type="button" aria-label="Dismiss notification"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+</div>
+<span class="visually-hidden" data-notification-status role="status"></span>
 <cn-palette></cn-palette>
 <cn-claude-launch></cn-claude-launch>
 {% if dock %}<cn-claude-dock page="{{ url_for('agents.index') }}"></cn-claude-dock>{% endif %}
@@ -116,4 +138,5 @@
 <script type="module" src="{{ url_for('static', filename='js/core/nav.js') }}"></script>
 <script type="module" src="{{ url_for('static', filename='js/core/menus.js') }}"></script>
 <script type="module" src="{{ url_for('static', filename='js/core/claude-count.js') }}"></script>
+<script type="module" src="{{ url_for('static', filename='js/core/notifications.js') }}"></script>
 {% endblock %}

@@ -53,6 +53,17 @@ def latest_event_id() -> int:
     return db.session.scalar(select(func.max(Event.id))) or 0
 
 
+def _event_data(event: Event) -> dict[str, Any]:
+    return {"id": event.id, "type": event.type, "payload": event.payload}
+
+
+def recent_notifications() -> list[dict[str, Any]]:
+    rows = db.session.scalars(
+        select(Event).where(Event.type.startswith("notification.")).order_by(Event.id.desc()).limit(30)
+    )
+    return [_event_data(event) for event in rows]
+
+
 class EventCursor:
     """Reads new events in id order without losing any.
 
@@ -114,7 +125,7 @@ def sse_stream(
     started = last_sent = time.monotonic()
     while True:
         for event in cursor.poll():
-            data = json.dumps({"id": event.id, "type": event.type, "payload": event.payload})
+            data = json.dumps(_event_data(event))
             yield f"id: {cursor.last_id}\ndata: {data}\n\n"
             last_sent = time.monotonic()
         now = time.monotonic()

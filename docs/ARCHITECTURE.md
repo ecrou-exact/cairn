@@ -109,6 +109,7 @@ Configurable lists (types, statuses, workflow transitions, priorities, score wei
 - Producer: `events.publish(type, payload)` adds an `event` row in the caller's transaction; the stream polls it every second (D-020). `Last-Event-ID` (or `?after=`) resumes; id gaps are waited on for 5 s so nothing is skipped.
 - Live pages pass the last event id read before their data (`<meta name="cn-events-after">`); `<cn-live-status>` in the header shows the connection state.
 - Event types so far: `job.changed`, `job.progress`, `job.log`, `setting.changed`, `task.changed`, `project.changed`, `resource.changed`, `comment.changed` (with the `kind:id` targets it is attached to).
+- The notification bell loads recent `notification.*` events from the owner-only `GET /api/notifications` and receives new ones over the same SSE stream. Task completions publish in the task's transaction. The terminal monitor publishes AI replies using Claude Code's session-scoped Stop signal or Codex and Ollama's native rollout records (D-114).
 
 ## 3b. Planning (Phase 3)
 - Code: `features/projects/` and `features/tasks/` (`tasks_core`, `dependencies_core` with `refresh_derived`, `score_core`, `quickadd_core`, `timer_core`, `workflow`), `features/trash/`, `features/history/`; API in `api/planning_api.py`; schemas in `core/schema/planning.py`.
