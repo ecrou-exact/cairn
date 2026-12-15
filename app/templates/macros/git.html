@@ -1,5 +1,9 @@
 {# Git for a project or a task (D-087). `rows`: copies_core rows. #}
-{% macro copy_row(c, project, here, wanted="") -%}
+{% macro pull_button(task_id, folder, branch) -%}
+<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('worklinks.pull_request', task_id=task_id, folder=folder, branch=branch) }}"><i class="fa-solid fa-code-pull-request" aria-hidden="true"></i><span>Create pull request</span></a>
+{%- endmacro %}
+
+{% macro copy_row(c, project, here, wanted="", task=none) -%}
 {% set lit = wanted and c.pull and c.pull.number | string == wanted %}
 <li class="cn-copy {{ 'is-running' if c.ours or c.outside }} {{ 'is-wanted' if lit }}" {% if lit %}id="wanted-copy" tabindex="-1"{% endif %}>
   <div class="cn-copy-body">
@@ -14,6 +18,7 @@
     <p class="cn-muted cn-copy-folder">{{ c.folder }}</p>
   </div>
   <div class="cn-instance-actions">
+    {% if c.branch and c.repos and (task or c.task) %}{{ pull_button(task.id if task else c.task.id, c.folder, c.branch) }}{% endif %}
     {% if c.task %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('tasks.detail', task_id=c.task.id, tab='git') }}" title="The task of this branch"><i class="fa-solid fa-list-check" aria-hidden="true"></i><span>{{ c.task.title | truncate(30) }}</span></a>
     {% elif c.branch and c.branch != project.default_branch and c.task is defined %}<form method="post" action="{{ url_for('folder.git_task', slug=project.slug) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="folder" value="{{ c.folder }}"><button class="btn btn-sm btn-outline-secondary" type="submit" title="A task for this branch: its pull request's title, linked to the branch, the folder and the pull request"><i class="fa-solid fa-plus" aria-hidden="true"></i><span>Create a task</span></button></form>{% endif %}
     <form method="post" action="{{ url_for('folder.git_run', slug=project.slug) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="folder" value="{{ c.folder }}"><button class="btn btn-sm btn-primary" type="submit" title="The agent finds how to start this version, installs what it needs in this folder and runs it on a free port"><i class="fa-solid fa-play" aria-hidden="true"></i><span>Run with AI</span></button></form>
@@ -28,7 +33,7 @@
 {% macro project_git(found, project, here, wanted="") -%}
 <section class="cn-panel" aria-labelledby="git-title">
   <header class="cn-home-head"><h2 id="git-title">Git</h2>{% if found.repo %}<a href="https://github.com/{{ found.repo }}" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-github" aria-hidden="true"></i> {{ found.repo }}</a>{% endif %}</header>
-  <p class="cn-muted">Each copy of the project on this machine. Fetch and pull bring work in; commit, push and merge stay yours, in the folder or with an AI agent.</p>
+  <p class="cn-muted">Each copy of the project on this machine. Fetch and pull bring work in. Link a branch to a task to prepare and confirm a pull request.</p>
   {% if not found.github %}<p class="alert alert-warning">Pull requests could not be read: sign in with <code>gh auth login</code>.</p>{% endif %}
   {% if wanted %}{% set match = found.copies | selectattr("pull") | selectattr("pull.number", "equalto", wanted | int) | list %}
   {% if match %}<p class="cn-git-wanted"><i class="fa-solid fa-code-pull-request" aria-hidden="true"></i> Pull request #{{ wanted }} is on <strong>{{ match[0].branch }}</strong>, in {{ match[0].name }}{% if not match[0].task %}: <a href="#wanted-copy">create its task</a>{% endif %}.</p>
@@ -41,8 +46,8 @@
 <section class="cn-panel" aria-labelledby="git-title">
   <h2 id="git-title">Git</h2>
   {% if not found.branches %}<p class="cn-muted">No branch is linked to this task yet: link one, or its pull request, in <a href="?tab=linked">Linked work</a>.</p>{% endif %}
-  {% if found.copies %}<ul class="cn-copies">{% for c in found.copies %}{{ copy_row(c, project, here) }}{% endfor %}</ul>{% endif %}
-  {% for w in found.elsewhere %}<div class="cn-copy">{% if task %}<form method="post" action="{{ url_for('tasks.run', task_id=task.id) }}" class="cn-copy-run"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="branch" value="{{ w.ref }}"><button class="btn btn-sm btn-primary" type="submit" title="The agent fetches this branch into a worktree of its own and runs it"><i class="fa-solid fa-play" aria-hidden="true"></i><span>Run with AI</span></button></form>{% endif %}<p class="cn-copy-name"><span class="cn-badge"><i class="fa-solid fa-code-branch" aria-hidden="true"></i> {{ w.ref }}</span> <span class="cn-muted">{{ "not out in a copy here" if w.found else "not found on this machine: fetch the project" }}{% if w["from"] %}, from {{ w["from"] }}{% endif %}</span></p>{% for line in w.commits or [] %}<p class="cn-work-commit">{{ line }}</p>{% endfor %}</div>{% endfor %}
+  {% if found.copies %}<ul class="cn-copies">{% for c in found.copies %}{{ copy_row(c, project, here, task=task) }}{% endfor %}</ul>{% endif %}
+  {% for w in found.elsewhere %}<div class="cn-copy">{% if task %}<form method="post" action="{{ url_for('tasks.run', task_id=task.id) }}" class="cn-copy-run"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="branch" value="{{ w.ref }}"><button class="btn btn-sm btn-primary" type="submit" title="The agent fetches this branch into a worktree of its own and runs it"><i class="fa-solid fa-play" aria-hidden="true"></i><span>Run with AI</span></button></form>{% if w.pull_folder %}{{ pull_button(task.id, w.pull_folder, w.ref) }}{% endif %}{% endif %}<p class="cn-copy-name"><span class="cn-badge"><i class="fa-solid fa-code-branch" aria-hidden="true"></i> {{ w.ref }}</span> <span class="cn-muted">{{ "not out in a copy here" if w.found else "not found on this machine: fetch the project" }}{% if w["from"] %}, from {{ w["from"] }}{% endif %}</span></p>{% for line in w.commits or [] %}<p class="cn-work-commit">{{ line }}</p>{% endfor %}</div>{% endfor %}
   {% for w in found.pulls %}<div class="cn-git-pull"><p><i class="fa-solid fa-code-pull-request" aria-hidden="true"></i> {% if w.url %}<a href="{{ w.url }}" target="_blank" rel="noopener noreferrer">{{ w.ref }} {{ w.title }}</a>{% else %}{{ w.ref }}{% endif %}{% if w.state %} <span class="cn-badge cn-pull-{{ w.state }}">{{ w.state }}</span>{% endif %}{% if w.branch %} <span class="cn-muted">{{ w.branch }} into {{ w.base }}</span>{% endif %}{% if w.mergeable_state %} <span class="cn-muted">· {{ w.mergeable_state }}</span>{% endif %}</p>
     {% if task and w.state == "open" %}
     <cn-confirm message="Merge {{ w.ref }} into {{ w.base or 'its base' }}?" detail="On GitHub, now; it cannot be taken back from here. GitHub refuses it if its checks or reviews do not allow it. The merge commit and a comment stay on this task." confirm-label="Merge" danger>

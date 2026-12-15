@@ -84,6 +84,11 @@ def for_task(task: Task) -> dict[str, Any]:
     copies = [c for c in found["copies"] if c["branch"] in branches]
     out = {c["branch"] for c in copies}
     elsewhere = [w for w in every if w["kind"] == "branch" and w["ref"] not in out]
+    for link in elsewhere:
+        folder = link.get("folder")
+        ref = f"refs/heads/{link['ref']}"
+        if folder and programs.git(Path(folder), "show-ref", "--verify", "--hash", ref):
+            link["pull_folder"] = folder
     pulls = [w for w in every if w["kind"] == "pull"]
     commits = _branch_commits(project, sorted(branches)) if project and project.local_path else []
     _keep_commits(task, commits)

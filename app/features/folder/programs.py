@@ -1,4 +1,4 @@
-"""git and GitHub's command line, read only: what they print, "" or None when they fail."""
+"""Run Git and GitHub CLI commands with the owner's local configuration."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from app.features.claude import terminal_core
 TIMEOUT = 40
 
 
-def _run(argv: list[str]) -> str:
+def _run(argv: list[str], *, stdin: str | None = None) -> str:
     env = {
         **terminal_core._environment(),
         "GIT_TERMINAL_PROMPT": "0",
@@ -24,6 +24,7 @@ def _run(argv: list[str]) -> str:
     try:
         done = subprocess.run(  # noqa: S603  # nosec B603
             argv,
+            input=stdin,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -65,15 +66,25 @@ def git(folder: Path, *args: str) -> str:
     return _run([found, "-C", str(folder), *args]) if found else ""
 
 
-def gh(path: str, *fields: str, method: str = "GET") -> Any:
+def gh(
+    path: str,
+    *fields: str,
+    method: str = "GET",
+    payload: dict[str, Any] | None = None,
+    hostname: str | None = None,
+) -> Any:
     """An answer of GitHub's API, with the owner's own sign-in."""
     found = shutil.which("gh")
     if found is None:
         return None
     args = [found, "api", "--method", method, path]
+    if hostname is not None:
+        args += ["--hostname", hostname]
+    if payload is not None:
+        args += ["--input", "-"]
     for field in fields:
         args += ["-f", field]
     try:
-        return json.loads(_run(args) or "null")
+        return json.loads(_run(args, stdin=json.dumps(payload) if payload is not None else None) or "null")
     except ValueError:
         return None
